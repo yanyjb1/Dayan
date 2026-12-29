@@ -1,0 +1,35 @@
+[package]
+name = "dayan"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Dayan (大衍) — headless multi-agent simulation orchestrator and deterministic score engine."
+readme = "README.md"
+
+[dependencies]
+# 手写 HTTP/1.1 客户端所用的 TLS：纯 Rust，不依赖系统 OpenSSL
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# 根证书：编译进二进制的 Mozilla 根证书集，不读系统证书库
+webpki-roots = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+serde_yaml = "0.9.34"
+unicode-width = "0.2.2"
+# SQLite：bundled = 自带 C 源码编译，不依赖系统 libsqlite3
+rusqlite = { version = "0.37", features = ["bundled"] }
+parking_lot = "0.12"
+signal-hook = "0.3"
+base64 = "0.22"
+regex = "1"
+quick-xml = "0.42"
+toml = "1"
+include_dir = "0.7.4"
+
+[profile.dist]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

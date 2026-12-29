@@ -1,0 +1,122 @@
+// The write door and what the writer thread owns.
+
+use std::path::Path;
+use std::sync::mpsc::{self, Sender};
+
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+
+use super::super::delete::rewind::Target;
+use super::super::schema;
+use super::super::shape::{Landed, Submit, Table};
+use super::job::{Answer, Job, What};
+use super::thread;
+
+// What the writer thread owns: the write connection.
+pub(crate) struct Store {
+    pub(crate) conn: Connection,
+}
+
+impl Store {
+    fn new(conn: Connection) -> Self {
+        Self { conn }
+    }
+
+    // Reclaim freed pages only when fragmentation is meaningful, then truncate the WAL sidecar.
+    pub(crate) fn shut(self) -> Result<()> {
+        let freelist: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        let pages: i64 = self
+            .conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        let page_size: i64 = self
+            .conn
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .unwrap_or(4096);
+        let free_bytes = freelist.saturating_mul(page_size);
+        if free_bytes >= 4 * 1024 * 1024 || (pages > 0 && freelist.saturating_mul(10) >= pages) {
+            self.conn.execute_batch("VACUUM;")?;
+        }
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        self.conn.close().map_err(|(_, e)| anyhow::Error::from(e))
+    }
+}
+
+// The write door, as a handle.
+#[derive(Clone)]
+pub struct Writer {
+    jobs: Sender<Job>,
+}
+
+impl Writer {
+    // Open the database and start the writer thread. The layout is checked before the thread starts.
+    pub fn open(path: &Path) -> Result<Writer> {
+        let store = Store::new(schema::prepare(path)?);
+        let (jobs, work) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("storage-writer".to_string())
+            .spawn(move || thread::run(work, store))
+            .context("cannot start the writer thread")?;
+        Ok(Writer { jobs })
+    }
+
+    // Hand one thing over, and wait for what landed.
+    pub fn push(&self, submit: Submit) -> Result<Landed> {
+        match self.call(What::Submit(submit))? {
+            Answer::Landed(landed) => Ok(landed),
+            other => anyhow::bail!("the writer answered `{}` to a submit", other.name()),
+        }
+    }
+
+    // Cut a session's list before the picked block, pruning in place or forking a new branch.
+    pub fn rewind(&self, target: Target) -> Result<i64> {
+        match self.call(What::Rewind(target))? {
+            Answer::Session(id) => Ok(id),
+            other => anyhow::bail!("the writer answered `{}` to a rewind", other.name()),
+        }
+    }
+
+    // Delete rows of one table, with whatever only they held; returns how many went.
+    pub fn delete_rows(&self, table: Table, ids: &[i64]) -> Result<usize> {
+        match self.call(What::DeleteRows(table, ids.to_vec()))? {
+            Answer::Rows(n) => Ok(n),
+            other => anyhow::bail!("the writer answered `{}` to a row delete", other.name()),
+        }
+    }
+
+    // Write this session's memos into `dir`; `None` = nothing to export.
+    pub fn export_memos(
+        &self,
+        session: i64,
+        dir: &std::path::Path,
+    ) -> Result<Option<std::path::PathBuf>> {
+        match self.call(What::Export {
+            session,
+            dir: dir.to_path_buf(),
+        })? {
+            Answer::Export(path) => Ok(path),
+            other => anyhow::bail!("the writer answered `{}` to an export", other.name()),
+        }
+    }
+
+    // Close the database: the writer thread ends and its connection goes with it.
+    pub fn close(&self) -> Result<()> {
+        match self.call(What::Close)? {
+            Answer::Done => Ok(()),
+            other => anyhow::bail!("the writer answered `{}` to a close", other.name()),
+        }
+    }
+
+    // One round trip: hand the job over, wait for the answer.
+    fn call(&self, what: What) -> Result<Answer> {
+        let (back, answer) = mpsc::channel();
+        self.jobs
+            .send(Job { what, back })
+            .context("the writer thread is gone")?;
+        answer.recv().context("the writer thread is gone")?
+    }
+}
