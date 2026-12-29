@@ -6,28 +6,38 @@
   <meta name="color-scheme" content="dark light" />
   <script>
     try {
-      if (localStorage.getItem("mypi.theme") === "light") {
+      if (localStorage.getItem("dayan.theme") === "light" || localStorage.getItem("mypi.theme") === "light") {
         document.documentElement.dataset.theme = "light";
       }
     } catch {}
   </script>
-  <title>mypi orchestra</title>
+  <title>dayan orchestra</title>
   <link rel="stylesheet" href="/reset.css" />
   <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/role.css" />
 </head>
 <body data-probes="closed">
   <aside id="rail">
     <header class="rail-head">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">★</span>
+        <span class="brand-mark" aria-hidden="true">衍</span>
         <div class="brand-copy">
-          <span id="exp-name" class="brand-title">orchestra</span>
-          <span class="brand-sub">PHANTOM STAGE</span>
+          <span id="exp-name" class="brand-title">dayan</span>
+          <span class="brand-sub">SIMULATION STAGE</span>
         </div>
       </div>
     </header>
     <div class="rail-scroll">
+      <div class="rail-section">
+        <div class="rail-label" data-i18n="stage_section">STAGE</div>
+        <ul class="nav-list">
+          <li id="stage-nav" class="nav-item active">
+            <span class="dot stage-dot"></span>
+            <span class="nav-name" data-i18n="stage_all">All Roles (Stage)</span>
+          </li>
+        </ul>
+      </div>
       <div class="rail-section" id="branch-section" hidden>
         <div class="rail-label" data-i18n="branches">BRANCHES</div>
         <ul id="branch-list" class="nav-list"></ul>
@@ -46,7 +56,7 @@
         <span id="status-text" class="status-text" data-i18n="connecting">Connecting…</span>
       </div>
       <div class="top-right">
-        <fieldset class="seg">
+        <fieldset class="seg" id="view-seg">
           <button type="button" id="view-player" class="seg-btn" data-i18n="view_player">Player</button>
           <button type="button" id="view-god" class="seg-btn" data-i18n="view_god">God View</button>
         </fieldset>
@@ -60,6 +70,7 @@
     </header>
 
     <section id="feed" aria-live="polite"></section>
+    <section id="role-view" hidden></section>
 
     <footer id="composer" data-state="idle" hidden>
       <div class="composer-box">
@@ -72,7 +83,7 @@
             id="input"
             rows="2"
             data-i18n-placeholder="composer_placeholder"
-            placeholder="Draft anytime; click a role on the left to @mention; press Enter to send (Shift+Enter for newline)"
+            placeholder="Draft anytime; click @ beside a role to mention; press Enter to send (Shift+Enter for newline)"
           ></textarea>
           <button type="button" id="send-btn" class="send-btn" disabled>SEND</button>
         </div>
@@ -90,6 +101,7 @@
 
   <script src="/i18n.js"></script>
   <script src="/render.js"></script>
+  <script src="/role.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

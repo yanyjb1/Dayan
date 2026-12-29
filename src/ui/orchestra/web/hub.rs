@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -13,15 +13,20 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::ipc::endpoint::Endpoint;
+
 use super::super::run::HumanInput;
 use super::super::spec::Experiment;
+use super::context::fetch_role_context;
 
 const RESET_CSS: &str = include_str!("01-reset.css");
 const TOKENS_CSS: &str = include_str!("02-tokens.css");
 const STYLE_CSS: &str = include_str!("style.css");
+const ROLE_CSS: &str = include_str!("role.css");
 const INDEX_HTML: &str = include_str!("index.html");
 const I18N_JS: &str = include_str!("i18n.js");
 const RENDER_JS: &str = include_str!("render.js");
+const ROLE_JS: &str = include_str!("role.js");
 const APP_JS: &str = include_str!("app.js");
 
 const DEFAULT_EVENT_LIMIT: usize = 80;
@@ -41,6 +46,8 @@ struct RoleMeta {
     name: String,
     title: String,
     human: bool,
+    mcp: bool,
+    model: Option<String>,
     vars: BTreeMap<String, String>,
 }
 
@@ -258,6 +265,8 @@ fn is_clean_event(ev: &Value) -> bool {
 
 pub(crate) struct WebViewer {
     addr: String,
+    out_dir: PathBuf,
+    endpoint: Endpoint,
     meta: MetaPayload,
     streams: Mutex<BTreeMap<String, BranchStream>>,
     notify: Condvar,
@@ -266,7 +275,12 @@ pub(crate) struct WebViewer {
 }
 
 impl WebViewer {
-    pub(crate) fn start(exp: &Experiment, out_dir: &Path, lang: &str) -> Result<Arc<Self>> {
+    pub(crate) fn start(
+        exp: &Experiment,
+        out_dir: &Path,
+        endpoint: Endpoint,
+        lang: &str,
+    ) -> Result<Arc<Self>> {
         let listener = bind_local()?;
         let addr = format!("http://{}", listener.local_addr()?);
         let meta = build_meta(exp, lang);
@@ -276,6 +290,8 @@ impl WebViewer {
         }
         let viewer = Arc::new(Self {
             addr,
+            out_dir: out_dir.to_path_buf(),
+            endpoint,
             meta,
             streams: Mutex::new(map),
             notify: Condvar::new(),
@@ -470,6 +486,8 @@ fn build_meta(exp: &Experiment, lang: &str) -> MetaPayload {
                     name: name.clone(),
                     title: r.label.clone().unwrap_or_else(|| name.clone()),
                     human: r.human,
+                    mcp: r.mcp,
+                    model: r.model.clone(),
                     vars: r.vars.clone(),
                 })
                 .collect()
@@ -521,8 +539,10 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
         ("GET", "/reset.css") => write_res(&mut out, "200 OK", "text/css; charset=utf-8", RESET_CSS.as_bytes()),
         ("GET", "/tokens.css") => write_res(&mut out, "200 OK", "text/css; charset=utf-8", TOKENS_CSS.as_bytes()),
         ("GET", "/style.css") => write_res(&mut out, "200 OK", "text/css; charset=utf-8", STYLE_CSS.as_bytes()),
+        ("GET", "/role.css") => write_res(&mut out, "200 OK", "text/css; charset=utf-8", ROLE_CSS.as_bytes()),
         ("GET", "/i18n.js") => write_res(&mut out, "200 OK", "application/javascript; charset=utf-8", I18N_JS.as_bytes()),
         ("GET", "/render.js") => write_res(&mut out, "200 OK", "application/javascript; charset=utf-8", RENDER_JS.as_bytes()),
+        ("GET", "/role.js") => write_res(&mut out, "200 OK", "application/javascript; charset=utf-8", ROLE_JS.as_bytes()),
         ("GET", "/app.js") => write_res(&mut out, "200 OK", "application/javascript; charset=utf-8", APP_JS.as_bytes()),
         ("GET", "/api/meta") => {
             let pending = viewer.input.lock().unwrap().pending.clone();
@@ -662,6 +682,24 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
                     b"{\"ok\":false}",
                 ),
             }
+        }
+        ("GET", "/api/branch/role/context") => {
+            let branch = resolve_branch(viewer, query);
+            let role = query_param(query, "role").unwrap_or_default();
+            let payload = fetch_role_context(
+                &viewer.endpoint,
+                &viewer.out_dir,
+                &branch,
+                &role,
+                query_usize(query, "before"),
+                query_usize(query, "limit"),
+            );
+            write_res(
+                &mut out,
+                "200 OK",
+                "application/json; charset=utf-8",
+                payload.to_string().as_bytes(),
+            )
         }
         ("GET", "/events") => {
             let branch = resolve_branch(viewer, query);

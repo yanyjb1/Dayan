@@ -132,7 +132,7 @@ pub fn conduct(endpoint: Endpoint, path: &Path, out_dir: PathBuf, opts: Options)
 
     let lang = super::report::read_ui_lang(&endpoint);
     let viewer = if opts.web {
-        let v = WebViewer::start(&exp, &out_dir, &lang)?;
+        let v = WebViewer::start(&exp, &out_dir, endpoint.clone(), &lang)?;
         if lang == "zh" {
             eprintln!("[orchestra web] 观战与交互页面已启动：{}", v.url());
         } else {

@@ -2,15 +2,23 @@
   const i18n = window.OrchI18n;
   const { t } = i18n;
   const { escapeHtml, isDisplayLog, buildEventNode, buildProbeCard } = window.OrchRender;
+  const { renderRoleView, fetchRolePage } = window.OrchRoleView;
   const PALETTE = ["#e60012", "#00b4d8", "#ffd100", "#2ec4b6", "#ff6b35", "#9b5de5", "#f15bb5", "#8ac926"];
   const EVENT_PAGE_SIZE = 80;
   const PROBE_PAGE_SIZE = 50;
+  const ROLE_TURN_PAGE_SIZE = 24;
 
   const state = {
     meta: null,
     branch: "b0",
     humanRole: null,
     view: "god",
+    activeRole: null,
+    roleData: null,
+    roleLoading: false,
+    roleLoadingOlder: false,
+    expandThinking: false,
+    roleReqId: 0,
     includeLogs: false,
     hasLogEvents: false,
     round: 0,
@@ -36,11 +44,13 @@
 
   const $ = (id) => document.getElementById(id);
   const feedEl = $("feed");
-  const probesBodyEl = $("probes-body");
+  const roleViewEl = $("role-view");
+  const stageNavEl = $("stage-nav");
   const inputEl = $("input");
   const sendBtn = $("send-btn");
   const composerEl = $("composer");
   const logsBtn = $("logs-btn");
+  const probesBodyEl = $("probes-body");
 
   function colorOf(name) {
     if (!state.colors.has(name)) {
@@ -139,6 +149,96 @@
     if (nearBottom) feedEl.scrollTop = feedEl.scrollHeight;
   }
 
+  function syncMainSurface() {
+    const inRole = Boolean(state.activeRole);
+    feedEl.hidden = inRole;
+    roleViewEl.hidden = !inRole;
+    if (stageNavEl) stageNavEl.classList.toggle("active", !inRole);
+    const viewSeg = $("view-seg");
+    if (viewSeg) viewSeg.hidden = inRole;
+    logsBtn.hidden = inRole;
+  }
+
+  function showStage() {
+    if (!state.activeRole) return;
+    state.activeRole = null;
+    state.roleData = null;
+    state.roleLoading = false;
+    state.roleLoadingOlder = false;
+    syncMainSurface();
+    renderSidebar();
+    renderFeed(false);
+  }
+
+  function paintRoleView(scrollToBottom) {
+    if (!state.activeRole) return;
+    const scrollEl = renderRoleView(roleViewEl, {
+      roleName: state.activeRole,
+      color: colorOf(state.activeRole),
+      data: state.roleData,
+      loading: state.roleLoading,
+      loadingOlder: state.roleLoadingOlder,
+      expandThinking: state.expandThinking,
+      onBack: () => showStage(),
+      onRefresh: () => loadRoleContext(state.activeRole, false),
+      onToggleThinking: () => {
+        state.expandThinking = !state.expandThinking;
+        paintRoleView(false);
+      },
+      onLoadOlder: () => loadOlderRoleTurns(),
+    });
+    if (scrollToBottom && scrollEl) {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+    }
+  }
+
+  async function loadRoleContext(roleName, scrollToBottom) {
+    state.activeRole = roleName;
+    state.roleReqId += 1;
+    const reqId = state.roleReqId;
+    state.roleLoading = true;
+    syncMainSurface();
+    renderSidebar();
+    paintRoleView(false);
+    try {
+      const data = await fetchRolePage(state.branch, roleName, ROLE_TURN_PAGE_SIZE);
+      if (!data || reqId !== state.roleReqId || state.activeRole !== roleName) return;
+      state.roleData = data;
+      state.roleLoading = false;
+      paintRoleView(scrollToBottom);
+    } catch {
+      if (reqId === state.roleReqId) {
+        state.roleLoading = false;
+        paintRoleView(false);
+      }
+    }
+  }
+
+  async function loadOlderRoleTurns() {
+    if (!state.activeRole || !state.roleData?.has_more || state.roleLoadingOlder) return;
+    state.roleLoadingOlder = true;
+    paintRoleView(false);
+    const reqId = state.roleReqId;
+    const roleName = state.activeRole;
+    try {
+      const older = await fetchRolePage(state.branch, roleName, ROLE_TURN_PAGE_SIZE, state.roleData.start);
+      if (!older || reqId !== state.roleReqId || state.activeRole !== roleName) return;
+      state.roleData = {
+        ...state.roleData,
+        turns: (older.turns || []).concat(state.roleData.turns || []),
+        start: older.start || 0,
+        has_more: Boolean(older.has_more),
+      };
+      state.roleLoadingOlder = false;
+      paintRoleView(false);
+    } catch {
+      if (reqId === state.roleReqId) {
+        state.roleLoadingOlder = false;
+        paintRoleView(false);
+      }
+    }
+  }
+
   function renderSidebar() {
     if (!state.meta) return;
     $("exp-name").textContent = state.meta.name;
@@ -165,20 +265,34 @@
     const rFrag = document.createDocumentFragment();
     for (const r of state.meta.roles) {
       const li = document.createElement("li");
-      li.className = "nav-item" + (r.human ? " is-human" : "");
+      const isSelected = state.activeRole === r.name;
+      li.className = "nav-item" + (r.human ? " is-human" : "") + (isSelected ? " active" : "");
       const thinking = state.waking.has(r.name) && !(state.pending && state.pending.role === r.name);
       let badge = "";
       if (r.human) badge = `<span class="tag me">YOU</span>`;
       else if (thinking) badge = `<span class="tag thinking">THINK</span>`;
+      else if (r.mcp) badge = `<span class="tag mcp-tag">MCP</span>`;
       const subtitle =
         r.title && r.title !== r.name ? `<span class="nav-sub">${escapeHtml(r.title)}</span>` : "";
       li.innerHTML =
         `<span class="dot" style="background:${colorOf(r.name)}"></span>` +
         `<span class="nav-name">${escapeHtml(r.name)}${subtitle}</span>` +
         badge;
+      if (!r.human) {
+        li.title = t("role_inspect_title", { name: r.name });
+        li.addEventListener("click", () => loadRoleContext(r.name, true));
+      }
       if (state.humanRole && !r.human) {
-        li.title = t("mention_title", { name: r.name });
-        li.addEventListener("click", () => insertMention(r.name));
+        const mentionBtn = document.createElement("button");
+        mentionBtn.type = "button";
+        mentionBtn.className = "mention-mini";
+        mentionBtn.textContent = "@";
+        mentionBtn.title = t("mention_title", { name: r.name });
+        mentionBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          insertMention(r.name);
+        });
+        li.appendChild(mentionBtn);
       }
       rFrag.appendChild(li);
       if (state.view === "god" && r.vars && Object.keys(r.vars).length) {
@@ -213,6 +327,7 @@
       renderSidebar();
       updateComposer();
       updateStatus();
+      if (state.activeRole) loadRoleContext(state.activeRole, false);
     } else if (ev.type === "pause") {
       state.paused = ev.reason || t("pause_default");
       state.waking.clear();
@@ -223,6 +338,9 @@
       state.waking.delete(ev.from);
       renderSidebar();
       updateStatus();
+      if (state.activeRole && ev.from === state.activeRole) {
+        loadRoleContext(state.activeRole, true);
+      }
     }
     if (!state.includeLogs && isClean === false) return;
 
@@ -596,6 +714,9 @@
       if (document.body.dataset.probes === "open" && !(state.view === "player" && state.humanRole)) {
         loadLatestProbes();
       }
+      if (state.activeRole) {
+        loadRoleContext(state.activeRole, true);
+      }
     } catch {
       // Ignore aborted requests on rapid branch switching.
     }
@@ -614,12 +735,14 @@
     }
   });
 
+  if (stageNavEl) stageNavEl.addEventListener("click", () => showStage());
   $("view-player").addEventListener("click", () => setView("player"));
   $("view-god").addEventListener("click", () => setView("god"));
   $("lang-btn").addEventListener("click", () => {
     i18n.toggle();
     renderSidebar();
     renderFeed(false);
+    paintRoleView(false);
     renderProbes();
     updateComposer();
     updateStatus();
@@ -634,7 +757,7 @@
     if (next === "light") document.documentElement.dataset.theme = "light";
     else delete document.documentElement.dataset.theme;
     try {
-      localStorage.setItem("mypi.theme", next);
+      localStorage.setItem("dayan.theme", next);
     } catch {
       // Ignore storage failures in restricted contexts.
     }
@@ -673,6 +796,7 @@
     $("view-player").classList.toggle("active", state.view === "player");
     $("view-god").classList.toggle("active", state.view === "god");
     logsBtn.classList.toggle("active", state.includeLogs);
+    syncMainSurface();
     switchBranch(state.meta.branches[0] || "b0");
   }
 
