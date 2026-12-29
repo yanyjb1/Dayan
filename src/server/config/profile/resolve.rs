@@ -3,11 +3,34 @@ use std::path::Path;
 use anyhow::{Context as _, bail};
 use serde_json::json;
 
-use super::super::builtin;
-use super::super::notice::{ConfigNotice, warn, warn_args};
+use super::super::notice::{ConfigNotice, warn_args};
 use super::super::paths::{self, ConfigPaths};
-use super::discover::{available, collect};
-use super::types::{DEFAULT_PROFILE, ResolvedProfile, builtin};
+use super::discover::collect;
+use super::types::ResolvedProfile;
+
+// Built-in compaction fallback used only when neither the profile nor `config.yaml` provides one.
+const FALLBACK_COMPACT_INSTRUCTION: &str = "\
+You MUST summarize the conversation above into a structured handoff summary so the participant can continue the simulation seamlessly.
+
+IMPORTANT: If the conversation ends with an unanswered question or a pending action awaiting response, you MUST preserve it verbatim.
+
+Focus for this compaction: {{focus}}
+
+You MUST use this structure (omit sections that do not apply):
+
+## Current State & Role Context
+- [Key role identity, commitments, and current phase/round]
+
+## Key Events & Decisions
+- [Important facts, agreements, votes, or choices made so far]
+
+## Open Questions & Pending Actions
+- [Unresolved issues, pending messages, or immediate next steps]
+
+## Critical Details
+- [Exact numbers, names, IDs, or tool results that must not be lost]
+
+Output ONLY the structured summary with no extra commentary. Keep it concise.";
 
 pub fn resolve(
     paths: &ConfigPaths,
@@ -19,44 +42,23 @@ pub fn resolve(
     if unusable.contains(name) {
         bail!("profile `{name}` has more than one directory in one root");
     }
-    if let Some(dir) = found.get(name) {
-        match load_dir(dir, compact_file, notices) {
-            Ok(profile) => return Ok(profile),
-            Err(error) if builtin(name) => {
-                notices.push(warn_args(
-                    &format!("profile.{name}"),
-                    &dir.display().to_string(),
-                    "config_profile_unreadable",
-                    "compiled copy",
-                    json!({"detail": error.to_string()}),
-                ));
-            }
-            Err(error) => return Err(error),
-        }
+    if let Some((_, dir)) = found.get(name) {
+        return load_dir(dir, compact_file, notices);
     }
-    if builtin(name) {
-        let folder = format!("profiles/{name}");
-        let system = compiled(&format!("{folder}/system.md"))?;
-        return Ok(ResolvedProfile {
-            system: system.to_string(),
-            tools: None,
-            compact_instruction: instruction(
-                None,
-                compact_file,
-                compiled(&format!("{folder}/compact.md"))?,
-                notices,
-            ),
-        });
+    let available: Vec<&str> = found.keys().map(String::as_str).collect();
+    if available.is_empty() {
+        bail!(
+            "unknown profile: `{name}`. No local profiles found under `.dayan/profiles/`, `profiles/`, or `.mypi/profiles/`. Run `dayan setup` to create an example profile."
+        );
     }
     bail!(
-        "unknown profile: {name}. Available: {}",
-        available(found.keys().cloned()).join(", ")
+        "unknown profile: `{name}`. Available: {}",
+        available.join(", ")
     );
 }
 
-// One text the binary carries, for the paths that name it.
-fn compiled(name: &str) -> anyhow::Result<&'static str> {
-    builtin::read(name).with_context(|| format!("the built-in tree has no {name}"))
+pub fn resolve_compact(configured: Option<&Path>, notices: &mut Vec<ConfigNotice>) -> String {
+    instruction(None, configured, notices)
 }
 
 fn load_dir(
@@ -67,27 +69,18 @@ fn load_dir(
     let system_path = dir.join(paths::SYSTEM_FILE);
     let system = std::fs::read_to_string(&system_path)
         .with_context(|| format!("failed to read {}", system_path.display()))?;
-    let tools_path = dir.join(paths::TOOLS_FILE);
-    let tools = if tools_path.is_file() {
-        load_tools(&tools_path, notices)
-    } else {
-        None
-    };
     let own = dir.join(paths::COMPACT_FILE);
-    let compact = if own.is_file() { Some(own) } else { None };
-    let fallback = compiled(&format!("profiles/{DEFAULT_PROFILE}/compact.md"))?;
+    let compact = own.is_file().then_some(own);
     Ok(ResolvedProfile {
         system,
-        tools,
-        compact_instruction: instruction(compact.as_deref(), compact_file, fallback, notices),
+        compact_instruction: instruction(compact.as_deref(), compact_file, notices),
     })
 }
 
-/// The compaction instruction: the profile's own file, then the configured one, then `fallback`.
+/// Compaction instruction priority: profile's `compact.md` > `config.yaml` `instructionFile` > built-in fallback.
 fn instruction(
     profile: Option<&Path>,
     configured: Option<&Path>,
-    fallback: &'static str,
     notices: &mut Vec<ConfigNotice>,
 ) -> String {
     if let Some(path) = profile {
@@ -97,7 +90,7 @@ fn instruction(
                 "profile.compactInstruction",
                 &path.display().to_string(),
                 "config_instruction_unreadable",
-                "compiled copy",
+                "fallback",
                 json!({"detail": e.to_string()}),
             )),
         }
@@ -109,67 +102,10 @@ fn instruction(
                 "config.server.request.compact.instructionFile",
                 &path.display().to_string(),
                 "config_instruction_unreadable",
-                "compiled copy",
+                "fallback",
                 json!({"detail": e.to_string()}),
             )),
         }
     }
-    fallback.to_string()
-}
-
-fn load_tools(path: &Path, notices: &mut Vec<ConfigNotice>) -> Option<Vec<String>> {
-    let file = path.display().to_string();
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            notices.push(warn_args(
-                "profile.tools",
-                &file,
-                "config_tools_unreadable",
-                "all tools",
-                json!({"detail": error.to_string()}),
-            ));
-            return None;
-        }
-    };
-    let value: serde_yaml::Value = match serde_yaml::from_str(&text) {
-        Ok(value) => value,
-        Err(error) => {
-            notices.push(warn_args(
-                "profile.tools",
-                &file,
-                "config_tools_unreadable",
-                "all tools",
-                json!({"detail": error.to_string()}),
-            ));
-            return None;
-        }
-    };
-    let Some(list) = value.get("enabled").and_then(|v| v.as_sequence()) else {
-        notices.push(warn(
-            "profile.tools",
-            &file,
-            "config_tools_no_list",
-            "all tools",
-        ));
-        return None;
-    };
-    let names = list
-        .iter()
-        .filter_map(|v| v.as_str().map(str::to_string))
-        .collect::<Vec<_>>();
-    // `edit` and `splice` locate the same change two ways; a session gets one of them.
-    let both = ["edit", "splice"]
-        .iter()
-        .all(|name| names.iter().any(|listed| listed == name));
-    if both {
-        notices.push(warn(
-            "profile.tools",
-            &file,
-            "config_tools_edit_splice",
-            "edit_dropped",
-        ));
-        return Some(names.into_iter().filter(|name| name != "edit").collect());
-    }
-    Some(names)
+    FALLBACK_COMPACT_INSTRUCTION.to_string()
 }

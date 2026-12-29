@@ -32,6 +32,22 @@ fn main() -> ExitCode {
 
 fn run_main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse(std::env::args().skip(1))?;
+    if let Some(dir) = cli.setup {
+        let target = if dir.is_absolute() {
+            dir
+        } else {
+            std::env::current_dir()?.join(dir)
+        };
+        let created = dayan::server::config::builtin::scaffold(&target)?;
+        if created.is_empty() {
+            println!("dayan setup: all starter files already exist in {}", target.display());
+        } else {
+            for path in &created {
+                println!("dayan setup: wrote {}", path.display());
+            }
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(selected) = cli.bench {
         dayan::bench::run(selected, cli.rate)?;
         return Ok(ExitCode::SUCCESS);

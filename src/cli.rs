@@ -6,6 +6,8 @@ pub const SCORE_SUBCOMMANDS: &[&str] = &["init", "check", "play", "fmt", "rehear
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Cli {
+    // Create starter config files (`models.yaml`, `config.yaml`, `profiles/example/`) in target dir.
+    pub setup: Option<PathBuf>,
     // Run the headless session server alone (--server).
     pub server: bool,
     // Conduct an orchestrator experiment file (`dayan conduct <name>.orch.yml`).
@@ -30,6 +32,7 @@ const USAGE: &str = "\
 dayan (大衍) — multi-agent simulation orchestrator and deterministic score engine
 
 Usage:
+  dayan setup [dir]                         create starter models.yaml, config.yaml, and profiles/example/
   dayan conduct <file> [--web] [--resume [dir]] [--db <path>]
                                             conduct an experiment (<name>.orch.yml / .orchestrator.yml)
   dayan init <file.orch.yml> [--force]      generate a starter .score.yml from an experiment file
@@ -131,6 +134,14 @@ impl Cli {
                         .next()
                         .ok_or_else(|| anyhow::anyhow!("--db needs a file path: --db <path>"))?;
                     cli.db = Some(PathBuf::from(v));
+                }
+                "setup" => {
+                    let dir = if it.peek().is_some_and(|next| !next.starts_with('-')) {
+                        PathBuf::from(it.next().unwrap())
+                    } else {
+                        PathBuf::from(".")
+                    };
+                    cli.setup = Some(dir);
                 }
                 "conduct" => {
                     let v = it.next().ok_or_else(|| {

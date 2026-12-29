@@ -1,32 +1,28 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
-use super::super::builtin;
 use super::super::notice::{ConfigNotice, warn};
-use super::super::paths::{self, ConfigPaths};
+use super::super::paths::{self, ConfigPaths, Origin};
+
+static WARNED_SHADOWS: LazyLock<Mutex<HashSet<(String, PathBuf, PathBuf)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub fn locate(paths: &ConfigPaths, name: &str, notices: &mut Vec<ConfigNotice>) -> Option<PathBuf> {
     let (found, unusable) = collect(paths, notices);
     if unusable.contains(name) {
         return None;
     }
-    found.get(name).cloned()
+    found.get(name).map(|(_, dir)| dir.clone())
 }
 
 pub fn list(paths: &ConfigPaths, notices: &mut Vec<ConfigNotice>) -> Vec<String> {
     let (found, unusable) = collect(paths, notices);
-    available(found.keys().filter(|n| !unusable.contains(*n)).cloned())
-}
-
-/// Every name a session may open with: the directories that hold a prompt, then the built-in names
-/// no directory answers for.
-pub(super) fn available(names: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut out: Vec<String> = names.into_iter().collect();
-    for name in builtin::profiles() {
-        if !out.iter().any(|held| held == name) {
-            out.push(name.to_string());
-        }
-    }
+    let mut out: Vec<String> = found
+        .keys()
+        .filter(|n| !unusable.contains(*n))
+        .cloned()
+        .collect();
     out.sort();
     out
 }
@@ -34,14 +30,14 @@ pub(super) fn available(names: impl IntoIterator<Item = String>) -> Vec<String> 
 pub(super) fn collect(
     paths: &ConfigPaths,
     notices: &mut Vec<ConfigNotice>,
-) -> (BTreeMap<String, PathBuf>, BTreeSet<String>) {
-    let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
+) -> (BTreeMap<String, (Origin, PathBuf)>, BTreeSet<String>) {
+    let mut found: BTreeMap<String, (Origin, PathBuf)> = BTreeMap::new();
     let mut unusable: BTreeSet<String> = BTreeSet::new();
-    for (_, root) in paths.profiles_dirs() {
+    for (origin, root) in paths.profiles_dirs() {
         let mut local: BTreeMap<String, PathBuf> = BTreeMap::new();
         for dir in scan(&root) {
             let name = dir_name(&root, &dir);
-            if let Some(_first) = local.get(&name) {
+            if local.contains_key(&name) {
                 unusable.insert(name.clone());
                 notices.push(warn(
                     &format!("profile.{name}"),
@@ -57,15 +53,16 @@ pub(super) fn collect(
             if unusable.contains(&name) {
                 continue;
             }
-            if found.contains_key(&name) {
+            if let Some((chosen_origin, chosen_dir)) = found.get(&name) {
                 notices.push(warn(
                     &format!("profile.{name}"),
                     &dir.display().to_string(),
                     "config_profile_shadowed",
-                    "higher_priority",
+                    chosen_origin.label(),
                 ));
+                warn_shadow_once(&name, *chosen_origin, chosen_dir, origin, &dir);
             } else {
-                found.insert(name, dir);
+                found.insert(name, (origin, dir));
             }
         }
     }
@@ -73,6 +70,32 @@ pub(super) fn collect(
         found.remove(name);
     }
     (found, unusable)
+}
+
+fn warn_shadow_once(
+    name: &str,
+    chosen_origin: Origin,
+    chosen_dir: &Path,
+    ignored_origin: Origin,
+    ignored_dir: &Path,
+) {
+    let key = (
+        name.to_string(),
+        chosen_dir.to_path_buf(),
+        ignored_dir.to_path_buf(),
+    );
+    let mut seen = WARNED_SHADOWS.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(key) {
+        eprintln!(
+            "dayan warning: duplicate profile `{name}` found in `{}` ({}) and `{}` ({}); using `{}` ({})",
+            chosen_dir.display(),
+            chosen_origin.label(),
+            ignored_dir.display(),
+            ignored_origin.label(),
+            chosen_dir.display(),
+            chosen_origin.label(),
+        );
+    }
 }
 
 fn scan(root: &Path) -> Vec<PathBuf> {

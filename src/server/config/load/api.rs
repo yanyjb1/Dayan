@@ -1,4 +1,4 @@
-// The config handle's own surface: paths, the shell it lands on, the model table and its writes.
+// The config handle's public surface: paths, model table, profile & compaction resolution.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,21 +39,38 @@ impl Config {
         self.inner.models.default_model(configured.as_deref())
     }
 
-    // One profile, as the project at `cwd` has it: the folder is looked for in that project's
-    // `.mypi`, then in the global root.
+    // Resolve a named profile from local roots at `cwd` (`.dayan` > `.` > `.mypi`).
+    // When `name` is `None`, returns a blank system prompt with the resolved compaction instruction.
     pub fn resolve_profile(&self, name: Option<&str>, cwd: &Path) -> anyhow::Result<ResolvedProfile> {
         let paths = ConfigPaths::for_cwd(cwd);
-        let name = name.unwrap_or(profile::DEFAULT_PROFILE);
         let compact = self
             .profile_value(&paths, KEY_CONFIG_SERVER_REQUEST_COMPACT_INSTRUCTION_FILE)
             .map(PathBuf::from);
         let mut notices = Vec::new();
-        let resolved = profile::resolve(&paths, name, compact.as_deref(), &mut notices);
+        let resolved = match name {
+            Some(name) => profile::resolve(&paths, name, compact.as_deref(), &mut notices),
+            None => Ok(ResolvedProfile {
+                system: String::new(),
+                compact_instruction: profile::resolve_compact(compact.as_deref(), &mut notices),
+            }),
+        };
         self.record_notices(notices);
         resolved
     }
 
-    // The profile names the project at `cwd` may open with.
+    // Resolve only the compaction instruction for `cwd` (used when rebooking archived sessions).
+    pub fn resolve_compact(&self, cwd: &Path) -> String {
+        let paths = ConfigPaths::for_cwd(cwd);
+        let compact = self
+            .profile_value(&paths, KEY_CONFIG_SERVER_REQUEST_COMPACT_INSTRUCTION_FILE)
+            .map(PathBuf::from);
+        let mut notices = Vec::new();
+        let out = profile::resolve_compact(compact.as_deref(), &mut notices);
+        self.record_notices(notices);
+        out
+    }
+
+    // The profile names the local directory at `cwd` may open with.
     pub fn profiles(&self, cwd: &Path) -> Vec<String> {
         let paths = ConfigPaths::for_cwd(cwd);
         profile::list(&paths, &mut Vec::new())
@@ -99,27 +116,20 @@ impl Config {
             .collect()
     }
 
-    // The file one key is written to: the layer that already holds it, else the global one.
+    // The file one key is written to: the highest layer that already holds it, else the highest existing layer, else primary root.
     fn layer_target(&self, section: &str, leaf: &str) -> PathBuf {
         let state = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
-        let holds = |layer: &Option<(PathBuf, serde_yaml::Mapping)>| {
-            layer
-                .as_ref()
-                .and_then(|(_, m)| child(m, section))
-                .and_then(|m| m.get(leaf))
-                .is_some()
-        };
-        if holds(&state.layers.project)
-            && let Some((path, _)) = &state.layers.project
-        {
-            return path.clone();
+        for (_, path, map) in &state.layers.entries {
+            if child(map, section).and_then(|m| m.get(leaf)).is_some() {
+                return path.clone();
+            }
         }
-        if let Some((path, _)) = &state.layers.global {
+        if let Some((_, path, _)) = state.layers.entries.first() {
             return path.clone();
         }
         self.inner
             .paths
-            .global_root()
+            .primary_root()
             .map(|r| r.join(paths::CONFIG_FILE))
             .unwrap_or_else(|| PathBuf::from(paths::CONFIG_FILE))
     }
@@ -130,17 +140,11 @@ impl Config {
         let target = self.layer_target(section, leaf);
         {
             let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
-            let layer = if state
+            if let Some((_, _, map)) = state
                 .layers
-                .project
-                .as_ref()
-                .is_some_and(|(path, _)| *path == target)
-            {
-                state.layers.project.as_mut()
-            } else {
-                state.layers.global.as_mut()
-            };
-            if let Some((_, map)) = layer
+                .entries
+                .iter_mut()
+                .find(|(_, path, _)| *path == target)
                 && let Some(slot) = child_mut(map, section).and_then(|m| m.get_mut(leaf))
             {
                 *slot = serde_yaml::Value::String(value.to_string());
@@ -149,8 +153,7 @@ impl Config {
         self.refresh();
     }
 
-    // One config key, read as the profile resolution of `cwd` sees it: that directory's own file
-    // above the global one.
+    // One config key, read as the profile resolution of `cwd` sees it.
     fn profile_value(
         &self,
         paths: &ConfigPaths,

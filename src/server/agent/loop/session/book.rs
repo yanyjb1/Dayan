@@ -125,12 +125,7 @@ impl Loop {
             lines: count(cfg.get(KEY_CONFIG_SERVER_AGENT_TOOLS_OUTPUT_MAX_LINES)),
             bytes: count(cfg.get(KEY_CONFIG_SERVER_AGENT_TOOLS_OUTPUT_MAX_BYTES)),
         };
-        let global_root = cfg
-            .paths()
-            .global_root()
-            .map(|root| root.to_path_buf())
-            .unwrap_or_default();
-        let mcp = Arc::new(McpPool::new(global_root.join("mcp.json")));
+        let mcp = Arc::new(McpPool::new());
         let defaults = Defaults { limits, mcp };
         let inner = Arc::new(Inner {
             writer,

@@ -1,4 +1,4 @@
-// The config handle, the state behind it, and the layers one merge reads.
+// The config handle, the state behind it, and the local layers one merge reads.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use serde_yaml::Mapping;
 
 use super::super::model::ModelsConfig;
 use super::super::notice::ConfigNotice;
-use super::super::paths::ConfigPaths;
+use super::super::paths::{ConfigPaths, Origin};
 use super::super::registry::Value;
 
 #[derive(Clone)]
@@ -30,10 +30,9 @@ pub(super) struct ConfigState {
     pub(super) effective: Effective,
 }
 
-// The layers one process merges: the startup project's file above the global one.
+// Local config layers ordered from highest priority to lowest priority (`.dayan` > `.` > `.mypi`).
 pub(super) struct Layers {
-    pub(super) project: Option<(PathBuf, Mapping)>,
-    pub(super) global: Option<(PathBuf, Mapping)>,
+    pub(super) entries: Vec<(Origin, PathBuf, Mapping)>,
 }
 
 #[derive(Default)]

@@ -17,6 +17,6 @@ pub use model::{
     Provider, ResolvedModel, Sampling, Scale,
 };
 pub use notice::ConfigNotice;
-pub use profile::{DEFAULT_PROFILE, ResolvedProfile};
+pub use profile::ResolvedProfile;
 pub use registry::{BoolOrInt, ConfigValue, DefaultValue, Key, Kind, TypedKey, Value, template};
 pub use schema::*;

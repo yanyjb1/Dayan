@@ -5,7 +5,9 @@ use std::path::PathBuf;
 /// The sessions database's file name.
 pub const DB_FILE: &str = "history.db";
 
-/// Where the sessions database lives by default: the platform's data directory plus [`DB_FILE`].
+/// Where the sessions database lives by default: in the current working directory.
 pub fn default_path() -> PathBuf {
-    crate::platform::env::data_dir().join(DB_FILE)
+    std::env::current_dir()
+        .unwrap_or_default()
+        .join(DB_FILE)
 }

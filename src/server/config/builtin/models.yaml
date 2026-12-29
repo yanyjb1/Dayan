@@ -1,0 +1,53 @@
+# Dayan model configuration — providers, credentials, and pricing.
+#
+# Loaded strictly from the current working directory (priority: `.dayan/` > `.` > `.mypi/`).
+# Both `models.yaml` and `models.yml` are recognized. Global home directories are never read,
+# so each experiment stays isolated and reproducible.
+#
+# Pricing is computed locally from token counts reported by the gateway. Prices are per 1M tokens
+# in the currency named by `currency`; display currency and FX rate live in `config.yaml`
+# (`ui.tui.fx.currency`, `ui.tui.fx.usdCny`).
+
+providers:                          # the only top-level key; anything else is warned about and ignored
+
+  local:                            # provider name: the left half of `local:<model id>`
+    baseUrl: http://127.0.0.1:8000/v1   # required; must start with http:// or https://
+    protocol: openai-completion     # required; openai-completion (max_completion_tokens) or openai-deepseek (max_tokens)
+    apiKey: ""                      # required by the parser; empty sends `Authorization: Bearer ` unless authHeader is false
+    authHeader: false               # default true; false sends no Authorization line at all
+    models:                         # required; one entry per model this provider serves
+      - id: my-model                # required; the wire model id (referenced as `local:my-model`)
+        name: My Model              # display name; absent falls back to id
+        contextWindow: 131072       # required; refuses to start without it
+        maxOutputTokens: 8192       # required; refuses to start without it
+        currency: USD               # default CNY; CNY or USD
+        cost:                       # absent means all zeros
+          input: 0.20
+          output: 1.20
+          cacheRead: 0.02
+          cacheWrite: 0.0
+
+  vendor:
+    baseUrl: https://gateway.example.com/v1
+    protocol: openai-deepseek
+    apiKey: ${VENDOR_API_KEY}       # `${NAME}` reads from the environment when used
+    authHeader: true
+    custom_headers:                 # optional single-pair mappings, sent in order
+      - x-session: uuid_compact     # 32 lowercase hex digits, kept for one context window
+      - x-trace: random8_request    # N decimal digits (1..64), minted once per request
+      - x-cli: "agent-{{random8_request}}"
+      - x-plain: plain-value
+    retry_statuses: [400, 403]      # adds to the built-in 429; retry count/interval/timeout live in config.yaml
+    models:
+      - id: vendor-a/model-x
+        name: Model X
+        contextWindow: 131072
+        maxOutputTokens: 16384
+        vision: false               # default false
+        reasoningEfforts: [low, medium, high]
+        currency: CNY
+        cost:
+          input: 0.0
+          output: 0.0
+          cacheRead: 0.0
+          cacheWrite: 0.0

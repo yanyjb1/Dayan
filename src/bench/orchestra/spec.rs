@@ -22,7 +22,7 @@ pub(crate) fn write_config(cfg_dir: &Path, base_url: &str) -> Result<()> {
         "providers:\n  mock:\n    baseUrl: {base_url}\n    protocol: openai-deepseek\n    apiKey: bench-key\n    models:\n      - id: bench-utf8\n        maxOutputTokens: 4096\n        contextWindow: 1000000\n"
     );
     let config = "config:\n  server:\n    api:\n      defaultModel: mock:bench-utf8\n";
-    std::fs::write(cfg_dir.join("models.yml"), models)?;
+    std::fs::write(cfg_dir.join("models.yaml"), models)?;
     std::fs::write(cfg_dir.join("config.yaml"), config)?;
     std::fs::write(
         profile_dir.join("system.md"),

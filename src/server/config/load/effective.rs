@@ -106,13 +106,11 @@ impl Config {
 // One value per table row, from the highest layer carrying a usable one.
 pub(super) fn merge(layers: &Layers, models: &ModelsConfig) -> Effective {
     let mut notices = Vec::new();
-    let mut ordered: Vec<(String, &Mapping)> = Vec::new();
-    if let Some((path, map)) = &layers.project {
-        ordered.push((path.display().to_string(), map));
-    }
-    if let Some((path, map)) = &layers.global {
-        ordered.push((path.display().to_string(), map));
-    }
+    let ordered: Vec<(String, &Mapping)> = layers
+        .entries
+        .iter()
+        .map(|(_, path, map)| (path.display().to_string(), map))
+        .collect();
 
     let mut values: HashMap<&'static str, Value> = HashMap::new();
     for key in registry::config_keys() {

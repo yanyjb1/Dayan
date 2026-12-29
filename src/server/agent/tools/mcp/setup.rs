@@ -1,10 +1,12 @@
-// The MCP server table: global `mcp.json` merged with project `.mypi/mcp.json` and `<cwd>/mcp.json`.
+// Local-only MCP server table: `.dayan/mcp.json` > `<cwd>/mcp.json` > `.mypi/mcp.json`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+
+use crate::server::config::paths::{ConfigPaths, Origin};
 
 // One configured server, as `mcp.json` writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -28,19 +30,25 @@ struct File {
     servers: BTreeMap<String, Option<ServerConfig>>,
 }
 
-// The table for where the session stands: global -> `.mypi/mcp.json` -> `<cwd>/mcp.json`.
-pub fn table(cwd: &Path, global: &Path) -> Result<BTreeMap<String, ServerConfig>> {
+// Merge local `mcp.json` files from lowest to highest priority (`.mypi` -> `.` -> `.dayan`).
+pub fn table(cwd: &Path) -> Result<BTreeMap<String, ServerConfig>> {
+    let files = ConfigPaths::for_cwd(cwd).mcp_files();
+    if files.len() > 1
+        && let Some((top_origin, top_path)) = files.first()
+    {
+        for (lower_origin, lower_path) in files.iter().skip(1) {
+            if *top_origin == Origin::Dayan && *lower_origin == Origin::Mypi {
+                eprintln!(
+                    "dayan warning: both `{}` and `{}` exist; `.dayan` takes precedence over `.mypi`",
+                    top_path.display(),
+                    lower_path.display()
+                );
+            }
+        }
+    }
     let mut merged = BTreeMap::new();
-    if global.is_file() {
-        apply(&mut merged, global)?;
-    }
-    let project = crate::server::config::paths::project_dir(cwd).join("mcp.json");
-    if project != global && project.is_file() {
-        apply(&mut merged, &project)?;
-    }
-    let local = cwd.join("mcp.json");
-    if local != global && local != project && local.is_file() {
-        apply(&mut merged, &local)?;
+    for (_, path) in files.into_iter().rev() {
+        apply(&mut merged, &path)?;
     }
     Ok(merged)
 }

@@ -48,9 +48,9 @@ fn run_tier(
     concurrency: usize,
     roles: usize,
 ) -> Result<OrchTierReport> {
-    let cfg_dir = tier_dir.join("config");
     let data_dir = tier_dir.join("data");
     let work_dir = tier_dir.join("workspace");
+    let cfg_dir = work_dir.join(".dayan");
     for dir in [&cfg_dir, &data_dir, &work_dir] {
         std::fs::create_dir_all(dir)?;
     }
@@ -58,15 +58,9 @@ fn run_tier(
     let gateway = Gateway::start_plain_text()?;
     write_config(&cfg_dir, &gateway.url)?;
 
-    // Match the subprocess `LOCALAPPDATA` so Windows `Endpoint::file_path` resolves to the same directory.
-    unsafe {
-        std::env::set_var("XDG_DATA_HOME", &data_dir);
-        std::env::set_var("LOCALAPPDATA", &data_dir);
-    }
-    let db = data_dir.join("mypi").join(DB_FILE);
-    std::fs::create_dir_all(db.parent().unwrap())?;
+    let db = data_dir.join(DB_FILE);
     let endpoint_file = Endpoint::file_path(&db);
-    let server = spawn_server(exe, &cfg_dir, &data_dir, &db)?;
+    let server = spawn_server(exe, &work_dir, &db)?;
     let server_pid = server.id();
     let _server_guard = ServerGuard(server);
     let _endpoint = wait_for_endpoint(&endpoint_file)?;
@@ -78,7 +72,7 @@ fn run_tier(
     )?;
 
     let started = Instant::now();
-    let mut orch_child = spawn_orch_worker(exe, &cfg_dir, &data_dir, &work_dir, &spec_file, &db)?;
+    let mut orch_child = spawn_orch_worker(exe, &work_dir, &spec_file, &db)?;
     let orch_pid = orch_child.id();
     let sampler = ClusterSampler::start(server_pid, orch_pid);
     let status = orch_child
@@ -150,14 +144,12 @@ fn ratio(count: usize, secs: f64) -> f64 {
     if secs > 0.0 { count as f64 / secs } else { 0.0 }
 }
 
-fn spawn_server(exe: &Path, cfg_dir: &Path, data_dir: &Path, db: &Path) -> Result<Child> {
+fn spawn_server(exe: &Path, work_dir: &Path, db: &Path) -> Result<Child> {
     let mut cmd = Command::new(exe);
     cmd.arg("--server")
         .arg("--db")
         .arg(db)
-        .env("MYPI_CONFIG_DIR", cfg_dir)
-        .env("XDG_DATA_HOME", data_dir)
-        .env("LOCALAPPDATA", data_dir)
+        .current_dir(work_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit());
@@ -166,8 +158,6 @@ fn spawn_server(exe: &Path, cfg_dir: &Path, data_dir: &Path, db: &Path) -> Resul
 
 fn spawn_orch_worker(
     exe: &Path,
-    cfg_dir: &Path,
-    data_dir: &Path,
     work_dir: &Path,
     spec_file: &Path,
     db: &Path,
@@ -178,9 +168,6 @@ fn spawn_orch_worker(
         .arg("--db")
         .arg(db)
         .current_dir(work_dir)
-        .env("MYPI_CONFIG_DIR", cfg_dir)
-        .env("XDG_DATA_HOME", data_dir)
-        .env("LOCALAPPDATA", data_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit());

@@ -52,7 +52,10 @@ pub(crate) fn create_role_sessions(ctx: &BranchCtx<'_>) -> Result<BTreeMap<Strin
         .iter()
         .filter(|(_, r)| !r.human)
         .map(|(role_name, role)| {
-            let cwd = if role.mcp && ctx.base_dir.join("mcp.json").is_file() {
+            let has_base_mcp = ctx.base_dir.join(".dayan").join("mcp.json").is_file()
+                || ctx.base_dir.join("mcp.json").is_file()
+                || ctx.base_dir.join(".mypi").join("mcp.json").is_file();
+            let cwd = if role.mcp && has_base_mcp {
                 ctx.base_dir.to_path_buf()
             } else {
                 ctx.cwd.to_path_buf()

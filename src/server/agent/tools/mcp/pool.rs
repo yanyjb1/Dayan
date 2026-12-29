@@ -36,14 +36,18 @@ impl CwdBundle {
 }
 
 pub struct McpPool {
-    global: PathBuf,
     bundles: Mutex<HashMap<PathBuf, Arc<CwdBundle>>>,
 }
 
+impl Default for McpPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl McpPool {
-    pub fn new(global: PathBuf) -> Self {
+    pub fn new() -> Self {
         Self {
-            global,
             bundles: Mutex::new(HashMap::new()),
         }
     }
@@ -87,15 +91,17 @@ impl McpPool {
 
     fn bundle_for(&self, cwd: &Path) -> Result<Arc<CwdBundle>> {
         let key = crate::server::agent::tools::workspace::canonicalize_lenient(cwd);
-        let config = setup::table(&key, &self.global)?;
+        let config = setup::table(&key)?;
         if config.is_empty() {
             bail!(
                 "MCP is enabled for this role, but no MCP servers are configured in mcp.json (checked {}, {}, and {})",
-                key.join("mcp.json").display(),
-                crate::server::config::paths::project_dir(&key)
+                key.join(crate::server::config::paths::DAYAN_DIR)
                     .join("mcp.json")
                     .display(),
-                self.global.display(),
+                key.join("mcp.json").display(),
+                key.join(crate::server::config::paths::MYPI_DIR)
+                    .join("mcp.json")
+                    .display(),
             );
         }
 

@@ -245,7 +245,7 @@ impl Api {
         drop(reader);
 
         let cfg = self.cfg();
-        let profile = cfg.resolve_profile(None, &cwd)?;
+        let compact = cfg.resolve_compact(&cwd);
         let (provider, model) = match stated {
             Some(pair) => pair,
             None => {
@@ -272,7 +272,7 @@ impl Api {
             system,
             tools,
             manuals,
-            compact: profile.compact_instruction,
+            compact,
             effort: crate::server::config::Effort::Auto,
             sampling,
             vision,

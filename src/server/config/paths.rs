@@ -1,35 +1,38 @@
-// Where the config sources live.
+// Local-only config discovery: `.dayan/` > `.` (cwd) > `.mypi/`, never reading global home paths.
 
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE: &str = "config.yaml";
-pub const MODELS_FILE: &str = "models.yml";
+pub const CONFIG_FILE_ALT: &str = "config.yml";
+pub const MODELS_FILE: &str = "models.yaml";
+pub const MODELS_FILE_ALT: &str = "models.yml";
 pub const PROFILES_SUBDIR: &str = "profiles";
 pub const SYSTEM_FILE: &str = "system.md";
 pub const COMPACT_FILE: &str = "compact.md";
-pub const TOOLS_FILE: &str = "tools.yaml";
-// The folder that marks a startup directory as a project.
-pub const PROJECT_DIR: &str = ".mypi";
-
-// The startup directory as a project root: only when it carries `.mypi`.
-pub fn project_root() -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
-    project_dir(&cwd).is_dir().then_some(cwd)
-}
-
-// The folder a project keeps its own state in: its `.mypi`, never the directory around it.
-pub fn project_dir(cwd: &Path) -> PathBuf {
-    cwd.join(PROJECT_DIR)
-}
+pub const MCP_FILE: &str = "mcp.json";
+pub const DAYAN_DIR: &str = ".dayan";
+pub const MYPI_DIR: &str = ".mypi";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    Project,
-    Global,
+    Dayan,
+    Local,
+    Mypi,
+}
+
+impl Origin {
+    pub fn label(self) -> &'static str {
+        match self {
+            Origin::Dayan => DAYAN_DIR,
+            Origin::Local => ".",
+            Origin::Mypi => MYPI_DIR,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct ConfigPaths {
+    // Ordered from highest priority to lowest priority: `.dayan` > `.` > `.mypi`.
     roots: Vec<(Origin, PathBuf)>,
 }
 
@@ -46,65 +49,77 @@ impl ConfigPaths {
         Self { roots: out }
     }
 
-    // The process's roots: the startup project's `.mypi`, then the global root.
+    // The process's local roots, anchored at the startup working directory.
     pub fn startup() -> Self {
         Self::roots_at(&std::env::current_dir().unwrap_or_default())
     }
 
-    // One directory's roots: the project's `.mypi` when it exists, then the global root. Only that
-    // directory is asked; no parent is searched.
+    // One directory's local roots: `.dayan/`, the directory itself, then `.mypi/` (compatibility).
+    // Never walks parent directories or global system config directories.
     pub fn for_cwd(cwd: &Path) -> Self {
         Self::roots_at(cwd)
     }
 
     fn roots_at(cwd: &Path) -> Self {
-        if let Some(dir) = env_root() {
-            return Self::new(vec![(Origin::Global, dir)]);
-        }
         let mut roots = Vec::new();
-        let project = project_dir(cwd);
-        if project.is_dir() {
-            roots.push((Origin::Project, project));
+        let dayan = cwd.join(DAYAN_DIR);
+        if dayan.is_dir() {
+            roots.push((Origin::Dayan, dayan));
         }
-        roots.push((Origin::Global, crate::platform::env::config_dir()));
+        roots.push((Origin::Local, cwd.to_path_buf()));
+        let mypi = cwd.join(MYPI_DIR);
+        if mypi.is_dir() {
+            roots.push((Origin::Mypi, mypi));
+        }
         Self::new(roots)
     }
 
-    pub fn global_root(&self) -> Option<&Path> {
-        self.roots
-            .iter()
-            .find(|(o, _)| *o == Origin::Global)
-            .map(|(_, p)| p.as_path())
+    pub fn primary_root(&self) -> Option<&Path> {
+        self.roots.first().map(|(_, p)| p.as_path())
+    }
+
+    pub fn roots(&self) -> &[(Origin, PathBuf)] {
+        &self.roots
     }
 
     pub fn config_files(&self) -> Vec<(Origin, PathBuf)> {
-        self.existing(CONFIG_FILE, false)
+        self.existing_any(&[CONFIG_FILE, CONFIG_FILE_ALT])
     }
 
-    pub fn models_file(&self) -> Option<PathBuf> {
-        let root = self.global_root()?;
-        let path = root.join(MODELS_FILE);
-        path.is_file().then_some(path)
+    pub fn models_files(&self) -> Vec<(Origin, PathBuf)> {
+        self.existing_any(&[MODELS_FILE, MODELS_FILE_ALT])
+    }
+
+    pub fn models_file(&self) -> Option<(Origin, PathBuf)> {
+        self.models_files().into_iter().next()
+    }
+
+    pub fn mcp_files(&self) -> Vec<(Origin, PathBuf)> {
+        self.existing_any(&[MCP_FILE])
     }
 
     pub fn profiles_dirs(&self) -> Vec<(Origin, PathBuf)> {
-        self.existing(PROFILES_SUBDIR, true)
-    }
-
-    fn existing(&self, entry: &str, dir: bool) -> Vec<(Origin, PathBuf)> {
         self.roots
             .iter()
             .filter_map(|(origin, root)| {
-                let p = root.join(entry);
-                let found = if dir { p.is_dir() } else { p.is_file() };
-                found.then_some((*origin, p))
+                let p = root.join(PROFILES_SUBDIR);
+                p.is_dir().then_some((*origin, p))
             })
             .collect()
     }
-}
 
-fn env_root() -> Option<PathBuf> {
-    crate::platform::env::var_os("MYPI_CONFIG_DIR").map(PathBuf::from)
+    fn existing_any(&self, names: &[&str]) -> Vec<(Origin, PathBuf)> {
+        self.roots
+            .iter()
+            .filter_map(|(origin, root)| {
+                names
+                    .iter()
+                    .map(|name| root.join(name))
+                    .find(|p| p.is_file())
+                    .map(|p| (*origin, p))
+            })
+            .collect()
+    }
 }
 
 fn absolute(p: &Path) -> PathBuf {
