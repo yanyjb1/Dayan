@@ -21,7 +21,6 @@ use crate::server::config::{
 };
 use crate::server::storage::{ReadPool, Reader, Writer};
 
-use super::audit::AuditHub;
 use super::relay::Relay;
 use super::route;
 use super::subscribe;
@@ -69,7 +68,6 @@ pub struct Api {
     cfg: Config,
     ledger: Loop,
     relay: Relay,
-    audit: Arc<AuditHub>,
     // What the configuration had to say at load: handed to every front end as it opens.
     notices: Value,
     next: AtomicU64,
@@ -109,23 +107,11 @@ impl Api {
             retain_tail: cfg.get(KEY_CONFIG_SERVER_REQUEST_COMPACT_RETAIN_TAIL).max(0) as usize,
         };
         let ask = Arc::new(Request::new(options)?);
-        let global_audit = cfg.paths().global_root().map(|r| r.join("audit.json"));
-        let audit = Arc::new(AuditHub::new(relay.clone(), global_audit));
-        let ledger = Loop::new(
-            writer.clone(),
-            pool.clone(),
-            settings,
-            ask,
-            events,
-            &cfg,
-            Some(audit.clone()),
-        )?;
+        let ledger = Loop::new(writer.clone(), pool.clone(), settings, ask, events, &cfg)?;
         // A session nobody watches any more is the loop's to unbook.
         relay.close_with({
             let ledger = ledger.clone();
-            let audit = audit.clone();
             Arc::new(move |session: i64| {
-                audit.drop_session(session);
                 ledger.drop(session);
             })
         });
@@ -136,7 +122,6 @@ impl Api {
             cfg,
             ledger,
             relay,
-            audit,
             notices,
             next: AtomicU64::new(1),
         })
@@ -315,10 +300,6 @@ impl Api {
 
     pub(crate) fn relay(&self) -> &Relay {
         &self.relay
-    }
-
-    pub(crate) fn audit(&self) -> &AuditHub {
-        &self.audit
     }
 
     fn register(&self, conn: &Conn, frame: &Frame) -> Option<Frame> {

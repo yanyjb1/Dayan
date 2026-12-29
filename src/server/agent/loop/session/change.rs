@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 use super::book::Inner;
-use crate::server::agent::tools::contract::env::roster;
 use crate::server::storage::{Row, Submit};
 
 // One session-scoped change.
@@ -14,17 +13,14 @@ pub enum Change {
     Model {
         provider: String,
         model: String,
-        // Whether the new model takes image parts; a switch reaches the tool side too.
         vision: bool,
-        // Effective sampling for the new model (model default merged with session override).
         sampling: crate::server::config::Sampling,
     },
     Cwd(PathBuf),
 }
 
-// Land one change on the session's rows; a booked session takes it live too, and a `Cwd` answers the directory it landed on.
 pub(crate) fn apply(inner: &Inner, session: i64, change: Change) -> Result<Option<PathBuf>> {
-    let handle = inner.slots.get(session);
+    let handle = inner.get_session(session);
     match change {
         Change::Model {
             provider,
@@ -43,11 +39,8 @@ pub(crate) fn apply(inner: &Inner, session: i64, change: Change) -> Result<Optio
                     config.effort = crate::server::config::Effort::Auto;
                     config.sampling = sampling;
                 }
-                // A new model is a new session for the headers: nothing minted survives the switch.
                 handle.headers.renew_session();
                 handle.env().vision = vision;
-                handle.env().models =
-                    roster(&inner.defaults.models, &format!("{provider}:{model}"));
             }
             inner.writer.push(Submit {
                 rows: vec![Row::Switch {
@@ -57,7 +50,6 @@ pub(crate) fn apply(inner: &Inner, session: i64, change: Change) -> Result<Optio
             })?;
         }
         Change::Cwd(path) => {
-            // `/cdp` asks only whether the directory exists; `cd` answers where it may stand.
             let base = match &handle {
                 Some(handle) => handle.cwd(),
                 None => {
@@ -74,10 +66,7 @@ pub(crate) fn apply(inner: &Inner, session: i64, change: Change) -> Result<Optio
             )?;
             if let Some(handle) = &handle {
                 handle.chdir(real.clone());
-                // The tree the loader held answered for the directory left behind; a new footing is a new tree.
-                handle.env().run.lang.clear();
             }
-            // A move that lands where the session already stands is no row change.
             if real != base {
                 inner.writer.push(Submit {
                     rows: vec![Row::MoveCwd {

@@ -2,8 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "browser")]
-use std::sync::Arc;
 
 use anyhow::anyhow;
 
@@ -11,11 +9,8 @@ use super::super::model::{self, ResolvedModel};
 use super::super::paths::{self, ConfigPaths};
 use super::super::profile::{self, ResolvedProfile};
 use super::super::registry::{TypedKey, Value};
-#[cfg(feature = "browser")]
-use super::super::rules::Rules;
 use super::super::schema::{
-    KEY_CONFIG_SERVER_AGENT_TOOLS_SHELL, KEY_CONFIG_SERVER_API_DEFAULT_MODEL,
-    KEY_CONFIG_SERVER_REQUEST_COMPACT_INSTRUCTION_FILE,
+    KEY_CONFIG_SERVER_API_DEFAULT_MODEL, KEY_CONFIG_SERVER_REQUEST_COMPACT_INSTRUCTION_FILE,
 };
 use super::super::write;
 use super::source::child;
@@ -24,21 +19,6 @@ use super::types::Config;
 impl Config {
     pub fn paths(&self) -> &ConfigPaths {
         &self.inner.paths
-    }
-
-    // The shell backend this session runs its command lines on; the first unanswered start detects
-    // one and writes it here, and the write refreshes the merge it lands in.
-    pub fn shell(&self) -> anyhow::Result<crate::platform::shell::Shell> {
-        let stored = self.get(KEY_CONFIG_SERVER_AGENT_TOOLS_SHELL);
-        let name = stored.as_deref().map(str::trim).unwrap_or_default();
-        if !name.is_empty() && name != "auto" {
-            return crate::platform::shell::Shell::resolve(name);
-        }
-        let shell = crate::platform::shell::Shell::detect()?;
-        let target = self.layer_target("server.agent.tools", "shell");
-        write::write_key(&target, &["config", "server", "agent", "tools", "shell"], shell.name())?;
-        self.record("server.agent.tools", "shell", shell.name());
-        Ok(shell)
     }
 
     pub fn models(&self) -> impl Iterator<Item = (&str, &model::ModelEntry)> {
@@ -57,12 +37,6 @@ impl Config {
     pub fn default_model(&self) -> Option<ResolvedModel> {
         let configured = self.get(KEY_CONFIG_SERVER_API_DEFAULT_MODEL);
         self.inner.models.default_model(configured.as_deref())
-    }
-
-    #[cfg(feature = "browser")]
-    // The site rules the web tool narrows a page with: one read, at load.
-    pub fn web_rules(&self) -> Arc<Rules> {
-        Arc::clone(&self.inner.web_rules)
     }
 
     // One profile, as the project at `cwd` has it: the folder is looked for in that project's

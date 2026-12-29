@@ -187,21 +187,6 @@ pub fn display() -> String {
     }
 }
 
-pub(crate) fn local_parts(unix: i64) -> (i64, u32, u32, u32, u32, u32) {
-    let local = unix + local_zone().offset_at(unix) as i64;
-    let days = local.div_euclid(86_400);
-    let secs = local.rem_euclid(86_400);
-    let (y, m, d) = civil_from_days(days);
-    (
-        y,
-        m,
-        d,
-        (secs / 3600) as u32,
-        ((secs % 3600) / 60) as u32,
-        (secs % 60) as u32,
-    )
-}
-
 // Now (local zone) as `YYYY-MM-DD HH:MM:SS`.
 pub fn now_stamp() -> String {
     let now = unix_now();

@@ -169,14 +169,6 @@ impl Relay {
         self.state().active.contains_key(&session)
     }
 
-    // Is at least one front-end connection currently watching this session?
-    pub(crate) fn has_watcher(&self, session: i64) -> bool {
-        self.state()
-            .conns
-            .values()
-            .any(|entry| entry.session == Some(session))
-    }
-
     // Atomically reserve this session's active slot before launching its turn thread.
     pub(crate) fn claim(
         &self,

@@ -92,18 +92,6 @@ impl Handle {
         self.settled.1.notify_all();
     }
 
-    // Block until no turn runs on this session.
-    pub(crate) fn wait_idle(&self) {
-        let mut generation = self.settled.0.lock().unwrap_or_else(|e| e.into_inner());
-        while self.busy.load(Ordering::Acquire) {
-            generation = self
-                .settled
-                .1
-                .wait(generation)
-                .unwrap_or_else(|e| e.into_inner());
-        }
-    }
-
     // Wait at most `wait` for the session to settle.
     pub(crate) fn wait_idle_for(&self, wait: std::time::Duration) {
         let generation = self.settled.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,13 +138,7 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // The last holder lets the session go: the history cache and the tool side's reads are its big blocks, and a field drops only after this runs, so empty them and hand their pages back now, not at some later, unrelated trim.
         self.transcript.clear();
-        self.env
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .run
-            .clear();
         crate::platform::mem::reclaim();
     }
 }

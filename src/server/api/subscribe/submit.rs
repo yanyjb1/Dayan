@@ -10,11 +10,7 @@ use crate::server::api::{Api, Refuse};
 pub(crate) fn apply(api: &Api, conn: u64, viewer: &str, ask: &Value) -> Result<Value, Refuse> {
     let session = i64_of(ask, "session")?;
     let message = Message::Submit {
-        prefix: super::skill::lead(
-            super::skill::body(api, session, ask)?,
-            super::prepare::text(api, session, ask)?,
-            opt_str_of(ask, "prefix")?.map(str::to_string),
-        ),
+        prefix: opt_str_of(ask, "prefix")?.map(str::to_string),
         text: str_of(ask, "text")?.to_string(),
         suffix: opt_str_of(ask, "suffix")?.map(str::to_string),
     };

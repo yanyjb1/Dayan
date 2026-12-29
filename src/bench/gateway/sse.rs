@@ -1,12 +1,9 @@
-// SSE payload builders, dual tokenizers, and tail-only request inspection for the mock gateway.
+// SSE payload builders and tokenizers for the orchestra mock gateway.
 
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
-const TAIL_BYTES: usize = 131_072;
-const COMPACT_OUTPUT_CHARS: usize = 300;
-const TURN_MAX_CHARS: usize = 200_000;
 const ORCH_TURN_MAX_CHARS: usize = 10_000;
 const MAX_CJK_LINE_CHARS: usize = 500;
 const MAX_PARAGRAPH_LINES: usize = 200;
@@ -18,37 +15,6 @@ pub(super) fn build_orch_chunks(body: &[u8], seq: u64) -> Vec<String> {
     let model = extract_model(body);
     let prompt_tokens = count_tokens_bytes(&model, body);
     build_final_text_sse(&model, seq, prompt_tokens, ORCH_TURN_MAX_CHARS)
-}
-
-pub(super) fn build_tui_chunks(body: &[u8], seq: u64, fixtures: &[String]) -> Vec<String> {
-    let model = extract_model(body);
-    let prompt_tokens = count_tokens_bytes(&model, body);
-    let tail = tail_str(body);
-    let last_role = find_last_role(tail);
-    let is_compact = last_role == "user" && is_compaction_tail(tail);
-
-    if is_compact {
-        build_compact_sse(&model, seq, prompt_tokens)
-    } else if last_role == "user" {
-        let budget = parse_user_tool_budget(tail);
-        let step_cap = TURN_MAX_CHARS / (budget + 1);
-        if budget == 0 {
-            build_final_text_sse(&model, seq, prompt_tokens, step_cap)
-        } else {
-            build_tool_call_sse(&model, seq, prompt_tokens, fixtures, budget - 1, step_cap)
-        }
-    } else if last_role == "tool" {
-        let (step_cap, rem) = parse_tool_call_state(tail);
-        if rem == 0 {
-            build_final_text_sse(&model, seq, prompt_tokens, step_cap)
-        } else if let Some(path) = last_read_fixture_path(tail, fixtures) {
-            build_splice_after_read_sse(&model, seq, prompt_tokens, &path, rem - 1, step_cap)
-        } else {
-            build_tool_call_sse(&model, seq, prompt_tokens, fixtures, rem - 1, step_cap)
-        }
-    } else {
-        build_final_text_sse(&model, seq, prompt_tokens, TURN_MAX_CHARS)
-    }
 }
 
 fn extract_model(body: &[u8]) -> String {
@@ -72,24 +38,6 @@ fn head_str(body: &[u8], max: usize) -> &str {
     std::str::from_utf8(&body[..end]).unwrap_or("")
 }
 
-fn tail_str(body: &[u8]) -> &str {
-    let mut start = body.len().saturating_sub(TAIL_BYTES);
-    while start < body.len() && (body[start] & 0b1100_0000) == 0b1000_0000 {
-        start += 1;
-    }
-    let raw = std::str::from_utf8(&body[start..]).unwrap_or("");
-    // Strip trailing top-level keys (`model`, `stream`, `tools`) that follow the `messages` array in sorted JSON.
-    let end = raw
-        .rfind("],\"model\"")
-        .or_else(|| raw.rfind("], \"model\""))
-        .or_else(|| raw.rfind("],\"tools\""))
-        .or_else(|| raw.rfind("], \"tools\""))
-        .or_else(|| raw.rfind("],\"stream\""))
-        .or_else(|| raw.rfind("], \"stream\""))
-        .unwrap_or(raw.len());
-    &raw[..end]
-}
-
 fn count_tokens(model: &str, text: &str) -> u64 {
     if model.contains("bytes") {
         (text.len() as u64 / 3).max(1)
@@ -102,114 +50,12 @@ fn count_tokens_bytes(model: &str, body: &[u8]) -> u64 {
     if model.contains("bytes") {
         (body.len() as u64 / 3).max(1)
     } else {
-        // Count UTF-8 leading bytes (valid JSON is UTF-8, so leading bytes == Unicode scalar count).
         let chars = body
             .iter()
             .filter(|&&b| (b & 0b1100_0000) != 0b1000_0000)
             .count() as u64;
         chars.max(1)
     }
-}
-
-fn find_last_role(tail: &str) -> &str {
-    let mut best: Option<(usize, &str)> = None;
-    for needle in ["\"role\":\"", "\"role\": \""] {
-        if let Some(pos) = tail.rfind(needle) {
-            let rest = &tail[pos + needle.len()..];
-            if let Some(end) = rest.find('"')
-                && best.is_none_or(|(p, _)| pos > p)
-            {
-                best = Some((pos, &rest[..end]));
-            }
-        }
-    }
-    best.map(|(_, role)| role).unwrap_or("user")
-}
-
-fn last_message_slice(tail: &str) -> &str {
-    // JSON keys may be sorted alphabetically (`{"content":...,"role":"user"}`), so back up to the enclosing `{`.
-    let Some(role_pos) = tail.rfind("\"role\"") else {
-        return tail;
-    };
-    let start = tail[..role_pos].rfind('{').unwrap_or(role_pos);
-    &tail[start..]
-}
-
-fn is_compaction_tail(tail: &str) -> bool {
-    let slice = last_message_slice(tail);
-    if slice.contains("[tools=") {
-        return false;
-    }
-    let lower = slice.to_ascii_lowercase();
-    lower.contains("compact") || lower.contains("summarize") || slice.contains("压缩")
-}
-
-fn parse_user_tool_budget(tail: &str) -> usize {
-    let slice = last_message_slice(tail);
-    let Some(pos) = slice.rfind("[tools=") else {
-        return 0;
-    };
-    let rest = &slice[pos + 7..];
-    let end = rest.find(']').unwrap_or(rest.len());
-    rest[..end].trim().parse::<usize>().unwrap_or(0)
-}
-
-fn parse_tool_call_state(tail: &str) -> (usize, usize) {
-    let mut best: Option<(usize, &str)> = None;
-    for needle in ["\"tool_call_id\":\"", "\"tool_call_id\": \""] {
-        if let Some(pos) = tail.rfind(needle) {
-            let rest = &tail[pos + needle.len()..];
-            if let Some(end) = rest.find('"')
-                && best.is_none_or(|(p, _)| pos > p)
-            {
-                best = Some((pos, &rest[..end]));
-            }
-        }
-    }
-    let Some((_, id)) = best else {
-        return (TURN_MAX_CHARS, 0);
-    };
-    let rem = id
-        .rfind("_rem_")
-        .and_then(|pos| id[pos + 5..].parse::<usize>().ok())
-        .unwrap_or(0);
-    let cap = id
-        .rfind("_cap_")
-        .and_then(|pos| {
-            let rest = &id[pos + 5..];
-            let end = rest.find('_').unwrap_or(rest.len());
-            rest[..end].parse::<usize>().ok()
-        })
-        .unwrap_or(TURN_MAX_CHARS);
-    (cap, rem)
-}
-
-fn last_read_fixture_path(tail: &str, fixtures: &[String]) -> Option<String> {
-    let last_name_pos = tail
-        .rfind("\"name\":\"read\"")
-        .or_else(|| tail.rfind("\"name\": \"read\""))?;
-    let any_name_pos = tail.rfind("\"name\":")?;
-    if any_name_pos > last_name_pos {
-        return None;
-    }
-    let mut lo = last_name_pos.saturating_sub(256);
-    while lo > 0 && !tail.is_char_boundary(lo) {
-        lo -= 1;
-    }
-    let mut hi = (last_name_pos + 256).min(tail.len());
-    while hi < tail.len() && !tail.is_char_boundary(hi) {
-        hi += 1;
-    }
-    let window = &tail[lo..hi];
-    for f in fixtures {
-        if window.contains(f.as_str()) {
-            return Some(f.clone());
-        }
-    }
-    fixtures
-        .first()
-        .cloned()
-        .or_else(|| Some("fixture_0.txt".to_string()))
 }
 
 fn sse_data(v: Value) -> String {
@@ -248,7 +94,6 @@ fn next_rand(state: &mut u64) -> u64 {
     x
 }
 
-// Generate 0..=200 lines of CJK paragraphs, each line up to 500 CJK chars, capped at `max_chars` total.
 fn gen_cjk_paragraphs(seed: u64, max_chars: usize, non_empty: bool) -> String {
     if max_chars == 0 {
         return if non_empty {
@@ -286,147 +131,6 @@ fn gen_cjk_paragraphs(seed: u64, max_chars: usize, non_empty: bool) -> String {
         remaining -= chars;
     }
     out
-}
-
-fn build_compact_sse(model: &str, seq: u64, prompt: u64) -> Vec<String> {
-    let prefix = format!("COMPACT_SUMMARY_{seq:06}: ");
-    let prefix_chars = prefix.chars().count();
-    let pad_chars = COMPACT_OUTPUT_CHARS.saturating_sub(prefix_chars);
-    let pool = cjk_pool();
-    let mut text = String::with_capacity(prefix.len() + pad_chars * 3);
-    text.push_str(&prefix);
-    text.push_str(&pool[..pad_chars * 3]);
-    let comp = count_tokens(model, &text);
-    vec![
-        sse_data(json!({"id": "c", "choices": [{"index": 0, "delta": {"content": text}}]})),
-        sse_data(
-            json!({"id": "c", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
-        ),
-        usage_chunk(model, prompt, comp),
-    ]
-}
-
-fn build_tool_call_sse(
-    model: &str,
-    seq: u64,
-    prompt: u64,
-    fixtures: &[String],
-    rem: usize,
-    step_cap: usize,
-) -> Vec<String> {
-    let think = gen_cjk_paragraphs(seq ^ 0xA1B2_C3D4_E5F6_0123, step_cap, false);
-    let (name, args) = match seq % 4 {
-        0 => {
-            let queries = ["HistoryZone", "Structure", "TreeZone", "bench_fn"];
-            let query = queries[(seq as usize / 4) % queries.len()];
-            (
-                "grep",
-                json!({"intent": "Searching bench workspace", "query": query}).to_string(),
-            )
-        }
-        1 => {
-            #[cfg(windows)]
-            let cmd = "Get-ChildItem | Select-Object -First 8";
-            #[cfg(not(windows))]
-            let cmd = "printf 'line_%03d: %s\\n' 1 alpha 2 beta 3 gamma 4 delta 5 epsilon";
-            (
-                "shell",
-                json!({"intent": "Running bench shell command", "command": cmd}).to_string(),
-            )
-        }
-        2 => {
-            let path = fixtures
-                .get((seq as usize) % fixtures.len().max(1))
-                .cloned()
-                .unwrap_or_else(|| "fixture_0.txt".to_string());
-            (
-                "read",
-                json!({
-                    "intent": "Reading bench fixture file",
-                    "files": [{"path": path, "start": "1", "limit": "40"}]
-                })
-                .to_string(),
-            )
-        }
-        _ => (
-            "todo",
-            json!({
-                "intent": "Updating bench checklist",
-                "type": "set",
-                "items": [format!("bench task {seq}"), "verify render p99"]
-            })
-            .to_string(),
-        ),
-    };
-    let call_id = format!("call_{seq}_cap_{step_cap}_rem_{rem}");
-    let comp = if think.is_empty() {
-        count_tokens(model, &args)
-    } else {
-        count_tokens(model, &think) + count_tokens(model, &args)
-    };
-    let mut chunks = Vec::with_capacity(3);
-    if !think.is_empty() {
-        chunks.push(sse_data(
-            json!({"id": "r", "choices": [{"index": 0, "delta": {"reasoning_content": think}}]}),
-        ));
-    }
-    chunks.push(sse_data(json!({
-        "id": "r",
-        "choices": [{
-            "index": 0,
-            "delta": {
-                "tool_calls": [{
-                    "index": 0,
-                    "id": call_id,
-                    "type": "function",
-                    "function": { "name": name, "arguments": args }
-                }]
-            },
-            "finish_reason": "tool_calls"
-        }]
-    })));
-    chunks.push(usage_chunk(model, prompt, comp));
-    chunks
-}
-
-fn build_splice_after_read_sse(
-    model: &str,
-    seq: u64,
-    prompt: u64,
-    path: &str,
-    rem: usize,
-    step_cap: usize,
-) -> Vec<String> {
-    let line_no = ((seq % 20) + 1) as usize;
-    let anchor = format!("{line_no} L{line_no:04}");
-    let parity = if line_no % 2 == 0 { "even" } else { "odd" };
-    let replacement = format!("L{line_no:04} {parity}_updated_seq_{seq}");
-    let args = json!({
-        "intent": "Splicing bench fixture line",
-        "path": path,
-        "edits": [{"start": anchor, "end": anchor, "new": replacement}]
-    })
-    .to_string();
-    let call_id = format!("call_splice_{seq}_cap_{step_cap}_rem_{rem}");
-    let comp = count_tokens(model, &args);
-    vec![
-        sse_data(json!({
-            "id": "s",
-            "choices": [{
-                "index": 0,
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": call_id,
-                        "type": "function",
-                        "function": { "name": "splice", "arguments": args }
-                    }]
-                },
-                "finish_reason": "tool_calls"
-            }]
-        })),
-        usage_chunk(model, prompt, comp),
-    ]
 }
 
 fn build_final_text_sse(model: &str, seq: u64, prompt: u64, step_cap: usize) -> Vec<String> {

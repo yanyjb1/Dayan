@@ -1,4 +1,4 @@
-// Cross-platform OS probes for per-process RSS/CPU, per-thread CPU, and host hardware info.
+// Cross-platform OS probes for per-process RSS/CPU and host hardware info.
 
 use serde::Serialize;
 
@@ -6,51 +6,6 @@ use serde::Serialize;
 pub(crate) struct HostInfo {
     pub cpu_cores: usize,
     pub mem_gb: f64,
-}
-
-// Measure one process's cumulative CPU time in milliseconds.
-pub(crate) fn process_cpu_ms(pid: u32) -> Option<f64> {
-    let ticks = read_cpu_ticks(pid)?;
-    Some((ticks as f64 / ticks_per_sec()) * 1000.0)
-}
-
-// Measure the calling thread's cumulative CPU time in microseconds.
-pub(crate) fn thread_cpu_us() -> Option<u64> {
-    #[cfg(unix)]
-    {
-        #[repr(C)]
-        struct Timespec {
-            tv_sec: std::ffi::c_long,
-            tv_nsec: std::ffi::c_long,
-        }
-        unsafe extern "C" {
-            fn clock_gettime(clk_id: i32, tp: *mut Timespec) -> i32;
-        }
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
-        #[cfg(target_os = "macos")]
-        const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-        return None;
-
-        let mut ts = Timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        let rc = unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-        if rc == 0 && ts.tv_sec >= 0 && ts.tv_nsec >= 0 {
-            return Some((ts.tv_sec as u64) * 1_000_000 + (ts.tv_nsec as u64) / 1_000);
-        }
-        None
-    }
-    #[cfg(target_os = "windows")]
-    {
-        win32::read_thread_cpu_us()
-    }
-    #[cfg(not(any(unix, target_os = "windows")))]
-    {
-        None
-    }
 }
 
 pub(crate) fn read_host_info() -> HostInfo {
@@ -191,14 +146,6 @@ mod win32 {
         fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn CloseHandle(handle: *mut c_void) -> i32;
-        fn GetCurrentThread() -> isize;
-        fn GetThreadTimes(
-            handle: *mut c_void,
-            creation: *mut FileTime,
-            exit: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
-        ) -> i32;
         fn GetProcessTimes(
             handle: *mut c_void,
             creation: *mut FileTime,
@@ -263,20 +210,6 @@ mod win32 {
             let ok = GetProcessTimes(handle, &mut c, &mut e, &mut k, &mut u);
             CloseHandle(handle);
             (ok != 0).then(|| (k.as_u64() + u.as_u64()) / 10_000)
-        }
-    }
-
-    pub fn read_thread_cpu_us() -> Option<u64> {
-        unsafe {
-            let handle = GetCurrentThread() as *mut c_void;
-            let (mut c, mut e, mut k, mut u) = (
-                FileTime::default(),
-                FileTime::default(),
-                FileTime::default(),
-                FileTime::default(),
-            );
-            let ok = GetThreadTimes(handle, &mut c, &mut e, &mut k, &mut u);
-            (ok != 0).then(|| (k.as_u64() + u.as_u64()) / 10)
         }
     }
 

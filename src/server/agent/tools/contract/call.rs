@@ -11,7 +11,7 @@ use super::output::ToolResult;
 use crate::server::agent::request::contract::ToolCall;
 use crate::server::agent::request::live::Event;
 
-// The session's working directory handle: `cd` writes it, every call reads it.
+// The session's working directory handle.
 pub type Cwd = Arc<RwLock<PathBuf>>;
 
 // Why a call cut short by the user says so; the front door repeats it as the result's reason.

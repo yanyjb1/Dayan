@@ -18,12 +18,7 @@ serde_yaml = "0.9.34"
 unicode-width = "0.2.2"
 # SQLite：bundled = 自带 C 源码编译，不依赖系统 libsqlite3
 rusqlite = { version = "0.37", features = ["bundled"] }
-parking_lot = "0.12"
 signal-hook = "0.3"
-base64 = "0.22"
-regex = "1"
-quick-xml = "0.42"
-toml = "1"
 include_dir = "0.7.4"
 
 [profile.dist]

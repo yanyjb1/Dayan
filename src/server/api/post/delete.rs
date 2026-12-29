@@ -65,26 +65,6 @@ pub(crate) fn apply(api: &Api, viewer: &str, ask: &Value) -> Result<Vec<i64>, Re
         }
     }
 
-    // The memos leave the database before the rows that hold them, one file per session.
-    // The folder the config names, else the platform's downloads folder.
-    let folder = {
-        let named = api
-            .cfg()
-            .get(crate::server::config::KEY_CONFIG_SERVER_AGENT_TOOLS_MEMO_FOLDER);
-        let named = named.trim();
-        if named.is_empty() {
-            crate::platform::env::downloads_dir()
-        } else {
-            crate::platform::env::expand(named)
-        }
-    };
-    if let Some(folder) = folder {
-        for id in &ids {
-            api.writer()
-                .export_memos(*id, &folder)
-                .map_err(|_| Refuse::new("internal"))?;
-        }
-    }
     api.writer().delete_rows(Table::Sessions, &ids)?;
     for id in &ids {
         api.ledger().drop(*id);

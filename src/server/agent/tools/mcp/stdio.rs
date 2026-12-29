@@ -1,19 +1,20 @@
-// One stdio MCP server: process, JSON-RPC, pending calls, stderr tail.
+// One shared stdio MCP server: process, concurrent JSON-RPC requests, stderr tail, and non-destructive stop checks.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use super::setup::ServerConfig;
 use crate::platform::proc;
+use crate::platform::stop::Stop;
 
 type Pending = Arc<Mutex<HashMap<u64, Sender<Result<Value>>>>>;
 
@@ -23,11 +24,10 @@ pub(crate) struct Server {
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Pending,
     stderr: Arc<Mutex<VecDeque<String>>>,
-    next_id: u64,
+    next_id: AtomicU64,
     timeout: Duration,
     closed: Arc<AtomicBool>,
-    initialized: bool,
-    stopped: bool,
+    stopped: AtomicBool,
 }
 
 pub(crate) fn spawn(name: &str, cfg: &ServerConfig, cwd: &Path) -> Result<Server> {
@@ -72,11 +72,10 @@ pub(crate) fn spawn(name: &str, cfg: &ServerConfig, cwd: &Path) -> Result<Server
         stdin,
         pending,
         stderr: tail,
-        next_id: 1,
+        next_id: AtomicU64::new(1),
         timeout: Duration::from_secs(cfg.timeout_secs.max(1)),
         closed,
-        initialized: false,
-        stopped: false,
+        stopped: AtomicBool::new(false),
     })
 }
 
@@ -165,27 +164,27 @@ fn write_line(stdin: &Arc<Mutex<ChildStdin>>, value: &Value) -> Result<()> {
 }
 
 impl Server {
-    pub(crate) fn initialize(&mut self) -> Result<()> {
-        if self.initialized {
-            return Ok(());
-        }
+    pub(crate) fn initialize(&self) -> Result<()> {
         let params = json!({
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "mypi", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "dayan", "version": env!("CARGO_PKG_VERSION")},
         });
-        self.request("initialize", params)?;
+        self.request("initialize", params, None)?;
         self.notify("notifications/initialized", json!({}))?;
-        self.initialized = true;
         Ok(())
     }
 
-    pub(crate) fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        params: Value,
+        stop: Option<&Stop>,
+    ) -> Result<Value> {
         if self.is_closed() {
             bail!("MCP server `{}` is not running{}", self.name, self.tail());
         }
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::channel();
         self.pending
             .lock()
@@ -204,9 +203,18 @@ impl Server {
                 .remove(&id);
             return Err(error).with_context(|| format!("MCP server `{}` write failed", self.name));
         }
-        match receiver.recv_timeout(self.timeout) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            if stop.is_some_and(Stop::is_stopped) {
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
+                bail!("Interrupted by user");
+            }
+            let now = Instant::now();
+            if now >= deadline {
                 self.pending
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -218,12 +226,17 @@ impl Server {
                     self.tail()
                 );
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                bail!(
-                    "MCP server `{}` closed during {method}{}",
-                    self.name,
-                    self.tail()
-                );
+            let wait = (deadline - now).min(Duration::from_millis(50));
+            match receiver.recv_timeout(wait) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    bail!(
+                        "MCP server `{}` closed during {method}{}",
+                        self.name,
+                        self.tail()
+                    );
+                }
             }
         }
     }
@@ -237,25 +250,14 @@ impl Server {
             .with_context(|| format!("MCP server `{}` write failed", self.name))
     }
 
-    // The server's tree: what stopping it takes down.
-    pub(crate) fn process(&self) -> proc::Process {
-        self.process.clone()
-    }
-
-    // The closed bell, so a stop can flip it without taking this server's lock.
-    pub(crate) fn closed_flag(&self) -> Arc<AtomicBool> {
-        self.closed.clone()
-    }
-
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn shutdown(&mut self) {
-        if self.stopped {
+    pub(crate) fn shutdown(&self) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.stopped = true;
         self.closed.store(true, Ordering::SeqCst);
         fail_all(&self.pending, &self.name, "shut down");
         self.process.stop();

@@ -13,20 +13,13 @@ pub(crate) fn answer(api: &Api, session: i64) -> Result<Value, Refuse> {
     drop(reader);
     crate::platform::mem::reclaim();
 
-    let todo = api.ledger().todo(session)?;
-    let todo = if todo.is_empty() {
-        Value::Null
-    } else {
-        serde_json::to_value(&todo).map_err(|_| Refuse::new("internal"))?
-    };
-    // The effort is memory-only: a booked session's rung lives on its request config, an unbooked one has none, so a fresh front end learns it here rather than from a row.
     let effort = api.ledger().effort_value(session);
     Ok(json!({
         "session": session,
         "structure": structure,
         "blocks": blocks,
         "branches": branches,
-        "todo": todo,
+        "todo": Value::Null,
         "effort": effort,
     }))
 }

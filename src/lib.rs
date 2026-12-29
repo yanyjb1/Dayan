@@ -5,7 +5,6 @@ pub mod ansi;
 pub mod baton;
 pub mod bench;
 pub mod cli;
-pub mod git;
 pub mod ipc;
 pub mod platform;
 pub mod server;
@@ -24,8 +23,6 @@ mod architecture {
         ("platform", &[]),
         // Deterministic score engine: completely independent of server, ipc, and orchestra.
         ("baton", &[]),
-        // One git call runs in a process tree of its own.
-        ("git", &["platform"]),
         // The wire: contract, line and stream are vocabulary, transport and endpoint are mechanics,
         // and only the server half names the api.
         ("ipc::contract", &[]),
@@ -63,7 +60,6 @@ mod architecture {
             "server::agent",
             &[
                 "ansi",
-                "git",
                 "ipc::contract",
                 "platform",
                 "server::config",

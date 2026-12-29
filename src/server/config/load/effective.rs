@@ -1,7 +1,6 @@
 // The merge over the layers, and the two reads that answer out of it.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use serde_json::json;
 use serde_yaml::Mapping;
@@ -11,9 +10,8 @@ use super::super::notice::warn_args;
 use super::super::registry::{self, ConfigValue, TypedKey, Value};
 use super::super::schema::{
     KEY_CONFIG_SERVER_API_DEFAULT_MODEL, KEY_CONFIG_SERVER_PLATFORM_HOME,
-    KEY_CONFIG_SERVER_PLATFORM_TIMEZONE, KEY_CONFIG_UI_TUI_THEME_SYNTAX,
+    KEY_CONFIG_SERVER_PLATFORM_TIMEZONE,
 };
-use super::super::themes;
 use super::check::{check, walk_unknown};
 use super::source::child;
 use super::types::{Config, ConfigState, Effective, Layers};
@@ -92,9 +90,6 @@ impl Config {
                 |home| serde_json::Value::String(home.to_string_lossy().into_owned()),
             ));
         }
-        if key == KEY_CONFIG_UI_TUI_THEME_SYNTAX.full() {
-            return Some(serde_json::Value::String(self.palette()));
-        }
         if key == KEY_CONFIG_SERVER_API_DEFAULT_MODEL.full() {
             return Some(match self.default_model() {
                 Some(model) => serde_json::Value::String(format!(
@@ -105,19 +100,6 @@ impl Config {
             });
         }
         None
-    }
-
-    // A palette is answered as the file it means: the front end reads that file itself.
-    fn palette(&self) -> String {
-        let named = self.get(KEY_CONFIG_UI_TUI_THEME_SYNTAX);
-        let named = crate::platform::env::expand(&named)
-            .unwrap_or_else(|| std::path::PathBuf::from(&named));
-        let root = self
-            .paths()
-            .global_root()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        themes::locate(&root, &named.to_string_lossy()).to_string_lossy().into_owned()
     }
 }
 

@@ -1,14 +1,12 @@
 // The request half's block write end: one lap's blocks and their artifacts, landed together.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::Result;
 
 use crate::server::agent::request::contract::{Artifact, Block, BlockSink, Kind};
 use crate::server::agent::request::message::Usage;
-use crate::server::agent::tools::fs::lang;
 use crate::server::storage::{BlockKind, Landed, NewBlock, Ref, Row, Submit, Writer};
 
 #[derive(Default)]
@@ -137,11 +135,6 @@ pub(super) fn with_usage(mut block: NewBlock, usage: Option<Usage>) -> NewBlock 
 
 // The request half's block as a storage row.
 fn land(block: Block) -> NewBlock {
-    let memo = if matches!(block.kind, Kind::Assistant | Kind::Reasoning) && block.memo.is_none() {
-        block.content.as_deref().and_then(prose)
-    } else {
-        block.memo
-    };
     with_usage(
         NewBlock {
             kind: kind(block.kind),
@@ -155,7 +148,7 @@ fn land(block: Block) -> NewBlock {
                 .ok
                 .map(|items| serde_json::to_value(&items).expect("item outcomes always serialize")),
             result: block.result,
-            memo,
+            memo: block.memo,
             duration_ms: block.duration_ms.map(|ms| ms as i64),
             ts: block.ts,
             images: block.images.map(|parts| {
@@ -174,9 +167,4 @@ fn kind(kind: Kind) -> BlockKind {
         Kind::ToolRequest => BlockKind::ToolRequest,
         Kind::ToolResult => BlockKind::ToolResult,
     }
-}
-
-// The fenced code inside one piece of prose, stained as a memo payload.
-pub(super) fn prose(text: &str) -> Option<String> {
-    lang::code_memo(Path::new("prose.md"), text)
 }

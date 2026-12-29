@@ -1,4 +1,4 @@
-// `init` — the session row, its request archive, and the loop's booking.
+// `init` — the session row, its request archive, dynamic MCP tool binding, and the loop's booking.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,16 +8,13 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::server::agent::r#loop::Birth;
-use crate::server::agent::tools::registry;
-use crate::server::agent::tools::subagent::FINAL;
-use crate::server::api::route::{opt_str_of, str_of};
+use crate::server::api::route::{opt_bool_of, opt_str_of, str_of};
 use crate::server::api::{Api, Refuse};
 use crate::server::storage::{Ref, RequestMeta, Row, Submit};
 
 use super::emit;
 
 pub(crate) fn apply(api: &Api, ask: &Value) -> Result<Value, Refuse> {
-    // A user-picked directory only has to exist; a carried-over one may land in the temp dir.
     let raw = str_of(ask, "cwd")?;
     let fallback = ask
         .get("fallback")
@@ -32,7 +29,7 @@ pub(crate) fn apply(api: &Api, ask: &Value) -> Result<Value, Refuse> {
     let moved: Option<String> = (cwd != asked).then(|| cwd.to_string_lossy().into_owned());
     let name = opt_str_of(ask, "name")?.map(str::to_string);
     let profile = opt_str_of(ask, "profile")?.map(str::to_string);
-    // A rung the front end picked before this row existed: the row opens with it.
+    let mcp_enabled = opt_bool_of(ask, "mcp")?.unwrap_or(false);
     let effort = match ask.get("effort").and_then(Value::as_str) {
         Some(raw) => crate::server::config::Effort::parse(raw)
             .ok_or_else(|| Refuse::new("effort_unknown").args(json!({"effort": raw})))?,
@@ -55,27 +52,20 @@ pub(crate) fn apply(api: &Api, ask: &Value) -> Result<Value, Refuse> {
             (default.provider_name, default.entry.id)
         }
     };
-    // A main session never resolves the child's `final`: no name, no manual, whatever the profile lists.
-    let tools: Vec<String> = resolved
-        .tools
-        .unwrap_or_else(registry::defaults)
-        .into_iter()
-        .filter(|name| name != FINAL.name)
-        .collect();
-    let manuals = Arc::new(registry::roster(&tools));
+
+    // Pure chat by default; when `mcp` is explicitly enabled, dynamically bind native MCP tools.
+    let (tools, manuals) = if mcp_enabled {
+        api.ledger().mcp().prepare(&cwd)?
+    } else {
+        (Vec::new(), Arc::new(Vec::new()))
+    };
     let tools_json = serde_json::to_string(&*manuals).map_err(|_| Refuse::new("internal"))?;
 
-    let mut system = match vars.as_ref() {
+    let system = match vars.as_ref() {
         Some(map) if !map.is_empty() => render_vars(&resolved.system, map),
         _ => resolved.system,
     };
-    if cfg.get(crate::server::config::KEY_CONFIG_SERVER_AGENT_SKILL_AUTO_INJECTION) {
-        let index = crate::server::agent::tools::skill::index(&cwd);
-        if !index.is_empty() {
-            system.push_str("\n\n");
-            system.push_str(&index);
-        }
-    }
+
     let landed = api.writer().push(Submit {
         rows: vec![
             Row::Request {

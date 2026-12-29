@@ -141,9 +141,7 @@ pub fn land_compaction(
     usage: Usage,
     borrows: &[Borrow],
 ) -> Result<()> {
-    let memo = super::blocks::prose(&text);
-    let mut summary = text_block(BlockKind::Assistant, None, text, None);
-    summary.memo = memo;
+    let summary = text_block(BlockKind::Assistant, None, text, None);
     let mut rows = vec![
         Row::Block {
             turn: Ref::Known(turn),

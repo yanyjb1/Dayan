@@ -47,15 +47,6 @@ pub(crate) fn call(api: &Api, _viewer: &str, frame: &Frame) -> Result<Value, Ref
         "blocks" => call::blocks::answer(api, i64_of(ask, "session")?, ranges_of(ask, "ranges")?),
         "meta" => call::meta::answer(api, i64_of(ask, "session")?),
         "usage" => call::usage::answer(api, i64_of(ask, "session")?),
-        "todo" => call::todo::answer(api, i64_of(ask, "session")?),
-        "memo" => call::memo::answer(
-            api,
-            opt_i64_of(ask, "session")?,
-            str_of(ask, "op")?,
-            opt_str_of(ask, "scope")?,
-            opt_str_of(ask, "name")?,
-        ),
-        "children" => call::children::answer(api, i64_of(ask, "session")?),
         "config" => call::config::answer(api, str_of(ask, "key")?),
         "pools" => call::pools::answer(api, ask),
         "sessions" => call::sessions::answer(api, opt_str_of(ask, "under")?),
@@ -74,10 +65,8 @@ pub(crate) fn post(api: &Api, conn: u64, viewer: &str, frame: &Frame) -> Result<
             reply.closed = ids;
             Ok(reply)
         }
-        "memo" => post::memo::apply(api, ask).map(|()| Reply::plain()),
         "default_model" => post::default_model::apply(api, ask).map(|()| Reply::plain()),
         "interrupt" => post::interrupt::apply(api, ask).map(|()| Reply::plain()),
-        "audit" => post::audit::apply(api, ask).map(|()| Reply::plain()),
         "mailbox" => subscribe::mail::apply(api, conn, viewer, ask).map(|()| Reply::plain()),
         other => Err(Refuse::new("unknown_name").args(json!({"name": other}))),
     }

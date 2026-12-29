@@ -63,6 +63,9 @@ pub(crate) struct Spec {
 pub(crate) struct RoleSpec {
     #[serde(default)]
     pub human: bool,
+    // Enable dynamic native MCP tools for this role (`mcp: enabled` or `mcp: true`).
+    #[serde(default, deserialize_with = "deserialize_mcp")]
+    pub mcp: bool,
     #[serde(skip)]
     pub group: String,
     #[serde(default)]
@@ -230,6 +233,9 @@ fn validate(spec: &Spec) -> Result<()> {
             if role.model.is_some() {
                 bail!("role `{name}` sets `human: true` and must not set `model`");
             }
+            if role.mcp {
+                bail!("role `{name}` sets `human: true` and must not enable `mcp`");
+            }
         } else {
             if role
                 .profile
@@ -277,4 +283,25 @@ fn check_role_name(name: &str) -> Result<()> {
         bail!("role name cannot be `all` (reserved for `say`)");
     }
     Ok(())
+}
+
+fn deserialize_mcp<'de, D>(deserializer: D) -> std::result::Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Value::deserialize(deserializer)?;
+    match raw {
+        Value::Bool(b) => Ok(b),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "enabled" | "true" | "on" => Ok(true),
+            "disabled" | "false" | "off" => Ok(false),
+            other => Err(serde::de::Error::custom(format!(
+                "`mcp` expects `enabled`, `disabled`, `true`, or `false`, got `{other}`"
+            ))),
+        },
+        Value::Null => Ok(false),
+        other => Err(serde::de::Error::custom(format!(
+            "`mcp` expects `enabled`/`disabled` or boolean, got `{other:?}`"
+        ))),
+    }
 }

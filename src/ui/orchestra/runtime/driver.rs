@@ -116,6 +116,9 @@ pub(crate) fn create_session(
             json!({ "provider": provider, "model": model_id }),
         );
     }
+    if role.mcp {
+        payload.insert("mcp".to_string(), Value::Bool(true));
+    }
     let vars: Map<String, Value> = role
         .vars
         .iter()

@@ -121,22 +121,3 @@ fn dirs(reader: &Reader, dir: &str) -> Result<HashSet<i64>> {
         .filter_map(|row| row["session_id"].as_i64())
         .collect())
 }
-
-// The figures a list row draws: the first user message, the transcript's size, the time of the last block, and how many rounds it holds.
-pub(crate) struct Stats {
-    pub(crate) first_user: Option<String>,
-    pub(crate) bytes: i64,
-    pub(crate) last_ts: Option<String>,
-    pub(crate) rounds: i64,
-}
-
-// One session's figures, read from the stats cache.
-pub(crate) fn stats(reader: &Reader, session: i64) -> Result<Stats, Refuse> {
-    let (first_user, bytes, last_ts, rounds, _memos) = reader.session_stats(session)?;
-    Ok(Stats {
-        first_user,
-        bytes,
-        last_ts,
-        rounds,
-    })
-}

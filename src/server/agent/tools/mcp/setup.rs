@@ -1,4 +1,4 @@
-// The server table: global `mcp.json` merged with the project's copy, where `null` disables an inherited server.
+// The MCP server table: global `mcp.json` merged with project `.mypi/mcp.json` and `<cwd>/mcp.json`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,11 +24,11 @@ fn default_timeout() -> u64 {
 
 #[derive(Debug, Deserialize)]
 struct File {
-    #[serde(default)]
+    #[serde(default, alias = "mcpServers")]
     servers: BTreeMap<String, Option<ServerConfig>>,
 }
 
-// The table for where the session stands: global servers merged with the project's copy.
+// The table for where the session stands: global -> `.mypi/mcp.json` -> `<cwd>/mcp.json`.
 pub fn table(cwd: &Path, global: &Path) -> Result<BTreeMap<String, ServerConfig>> {
     let mut merged = BTreeMap::new();
     if global.is_file() {
@@ -37,6 +37,10 @@ pub fn table(cwd: &Path, global: &Path) -> Result<BTreeMap<String, ServerConfig>
     let project = crate::server::config::paths::project_dir(cwd).join("mcp.json");
     if project != global && project.is_file() {
         apply(&mut merged, &project)?;
+    }
+    let local = cwd.join("mcp.json");
+    if local != global && local != project && local.is_file() {
+        apply(&mut merged, &local)?;
     }
     Ok(merged)
 }
