@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use super::spec::{orch_yaml, write_config};
+use super::spec::{orch_yaml, score_yaml, write_config};
 use crate::bench::gateway::Gateway;
 use crate::bench::metrics::{ClusterSampler, OrchTierReport, OrchestraReport, read_peak_rss_mb};
 use crate::ipc::endpoint::{self, Endpoint};
@@ -66,10 +66,8 @@ fn run_tier(
     let _endpoint = wait_for_endpoint(&endpoint_file)?;
 
     let spec_file = tier_dir.join("bench.orch.yml");
-    std::fs::write(
-        &spec_file,
-        orch_yaml(&exe.to_string_lossy(), concurrency, roles),
-    )?;
+    std::fs::write(tier_dir.join("bench.score.yml"), score_yaml())?;
+    std::fs::write(&spec_file, orch_yaml(concurrency, roles))?;
 
     let started = Instant::now();
     let mut orch_child = spawn_orch_worker(exe, &work_dir, &spec_file, &db)?;

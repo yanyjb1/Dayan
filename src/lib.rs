@@ -83,7 +83,13 @@ mod architecture {
         ),
         (
             "ui::orchestra",
-            &["ipc::contract", "ipc::endpoint", "platform", "ui::session"],
+            &[
+                "baton",
+                "ipc::contract",
+                "ipc::endpoint",
+                "platform",
+                "ui::session",
+            ],
         ),
         // Built-in orchestra benchmark driver.
         (

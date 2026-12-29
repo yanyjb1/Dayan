@@ -1,47 +1,134 @@
-// JSONL wire codec: the single place that knows the on-the-wire frame key names. Decodes inbound
-// events, encodes outbound call/log frames, and pumps the machine (streaming stateless log frames
-// until the next suspension call, which carries the full resumable checkpoint state).
+// In-process score runner and structured log encoder (no stdio/JSONL wire protocol).
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::path::Path;
 
-use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::baton::machine::advance::{advance, drain};
 use crate::baton::machine::emit::{Call, CallVerb, LogData};
 use crate::baton::machine::exec::block::BlockTable;
-use crate::baton::machine::state::checkpoint::Checkpoint;
+use crate::baton::machine::settle::handle_result;
+use crate::baton::machine::state::checkpoint::{init_checkpoint, Checkpoint, PendingWake};
 use crate::baton::machine::state::types::RoleInfo;
+use crate::baton::score::check::structural::check_score_full;
+use crate::baton::score::loading::loader::load_score;
 use crate::baton::score::schema::Score;
 
-// One decoded inbound line: an event kind plus its optional fields. Held only at this boundary.
-#[derive(Debug, Deserialize)]
-pub struct InboundEvent {
-    pub event: String,
-    #[serde(default)]
-    pub round: usize,
-    #[serde(default)]
-    pub roles: Vec<RoleInfo>,
-    #[serde(default)]
-    pub params: BTreeMap<String, Value>,
-    #[serde(default)]
-    pub state: Option<Value>,
-    #[serde(default)]
-    pub call: Option<String>,
-    #[serde(default)]
-    pub result: Option<Value>,
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
-// What the machine wants next: a terminal call frame carrying state, or a stateless log frame.
+// What the machine yields next: a suspension call or a stateless log payload.
 pub enum Outcome {
     Call(Call),
     Log(Value),
 }
 
-// Serialize one typed log event into its wire JSON payload.
+// In-process deterministic score runner driven directly by orchestra without subprocesses or JSONL.
+pub struct Runner {
+    score: Score,
+    blocks: BlockTable,
+    cp: Option<Checkpoint>,
+}
+
+impl Runner {
+    pub fn open(path: &Path, enabled: &[String]) -> Result<Self> {
+        let path_str = path.to_string_lossy();
+        let score = load_score(&path_str, enabled)?;
+        let (errors, _) = check_score_full(&score);
+        if !errors.is_empty() {
+            bail!(
+                "score validation failed for `{}`:\n{}",
+                path.display(),
+                errors.join("\n")
+            );
+        }
+        let blocks = BlockTable::from_score(&score);
+        Ok(Self {
+            score,
+            blocks,
+            cp: None,
+        })
+    }
+
+    pub fn load(&mut self, raw: &Value) -> Result<()> {
+        if raw.is_null() {
+            return Ok(());
+        }
+        let state: Checkpoint =
+            serde_json::from_value(raw.clone()).context("deserializing score checkpoint state")?;
+        self.cp = Some(state);
+        Ok(())
+    }
+
+    pub fn start(
+        &mut self,
+        round: usize,
+        roles: &[RoleInfo],
+        params: BTreeMap<String, Value>,
+    ) -> Result<()> {
+        self.cp = Some(init_checkpoint(&self.score, round, roles, params));
+        Ok(())
+    }
+
+    pub fn apply_result(&mut self, call: &str, round: usize, result: &Value) -> Result<()> {
+        let state = self
+            .cp
+            .as_mut()
+            .context("received `result` before start/load")?;
+        state.round = round;
+        let pending_wake = if call == "wake" {
+            state
+                .pending_wake
+                .take()
+                .context("received `wake` result with no pending_wake")?
+        } else {
+            PendingWake {
+                roles: Vec::new(),
+                action_order: Vec::new(),
+            }
+        };
+        let pending_retry = if call == "retry" {
+            Some(
+                state
+                    .pending_retry
+                    .take()
+                    .context("received `retry` result with no pending_retry")?,
+            )
+        } else {
+            None
+        };
+        handle_result(
+            &self.score,
+            state,
+            call,
+            pending_wake,
+            pending_retry,
+            Some(result),
+        )
+    }
+
+    // Pump until the next suspension call, collecting all intermediate stateless logs in order.
+    pub fn step(&mut self) -> Result<(Vec<Value>, CallVerb)> {
+        let state = self
+            .cp
+            .as_mut()
+            .context("score runner has no active state")?;
+        let mut logs = Vec::new();
+        loop {
+            match pump(&self.score, &self.blocks, state)? {
+                Outcome::Log(data) => logs.push(data),
+                Outcome::Call(call) => return Ok((logs, call.verb)),
+            }
+        }
+    }
+
+    pub fn state_json(&self) -> Result<Value> {
+        match &self.cp {
+            Some(cp) => serde_json::to_value(cp).context("serializing score checkpoint state"),
+            None => Ok(Value::Null),
+        }
+    }
+}
+
+// Serialize one typed log event into its structured JSON payload.
 pub fn log_to_json(data: &LogData) -> Value {
     match data {
         LogData::Relation {
@@ -85,85 +172,21 @@ pub fn log_to_json(data: &LogData) -> Value {
     }
 }
 
-// Encode a typed log event into its wire payload without cloning the checkpoint.
-fn log_outcome(log: LogData) -> Outcome {
-    Outcome::Log(log_to_json(&log))
-}
-
-// Pump the machine from `cp` until it yields a call or a log to surface, mirroring the original
-// `drive`/`emit_pending_log` ordering. Mutates `cp` in place and returns the next outcome.
+// Pump the machine from `cp` until it yields a call or a log to surface.
 pub fn pump(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<Outcome> {
-    // Surface any log still buffered from a prior suspension before doing more work.
     if let Some(log) = drain(cp) {
-        return Ok(log_outcome(log));
+        return Ok(Outcome::Log(log_to_json(&log)));
     }
     loop {
         let out = advance(score, blocks, cp)?;
         match (out.call, out.emit) {
             (Some(call), _) => return Ok(Outcome::Call(call)),
-            (None, Some(log)) => return Ok(log_outcome(log)),
+            (None, Some(log)) => return Ok(Outcome::Log(log_to_json(&log))),
             (None, None) => {
-                // Parked after buffering a relation batch: surface the first one.
                 if let Some(log) = drain(cp) {
-                    return Ok(log_outcome(log));
+                    return Ok(Outcome::Log(log_to_json(&log)));
                 }
             }
         }
     }
-}
-
-// Encode one call frame directly to `out` without materializing an intermediate `Value` tree.
-pub fn emit_call(out: &mut impl Write, verb: &CallVerb, state: &Checkpoint) -> Result<()> {
-    #[derive(Serialize)]
-    struct CallFrame<'a> {
-        call: &'static str,
-        args: CallArgs<'a>,
-        state: &'a Checkpoint,
-    }
-    #[derive(Serialize)]
-    #[serde(untagged)]
-    enum CallArgs<'a> {
-        Say {
-            to: &'a str,
-            text: &'a str,
-        },
-        Wake(&'a BTreeMap<String, String>),
-        Probe {
-            who: &'a [String],
-            ask: &'a [String],
-            times: usize,
-        },
-        Retry {
-            role: &'a str,
-        },
-        Empty {},
-    }
-
-    let (call, args) = match verb {
-        CallVerb::Say { to, text } => ("say", CallArgs::Say { to, text }),
-        CallVerb::Wake(map) => ("wake", CallArgs::Wake(map)),
-        CallVerb::Probe { who, ask, times } => (
-            "probe",
-            CallArgs::Probe {
-                who,
-                ask,
-                times: *times,
-            },
-        ),
-        CallVerb::NextRound => ("next_round", CallArgs::Empty {}),
-        CallVerb::Retry { role } => ("retry", CallArgs::Retry { role }),
-        CallVerb::Stop => ("stop", CallArgs::Empty {}),
-    };
-    let frame = CallFrame { call, args, state };
-    serde_json::to_writer(&mut *out, &frame)?;
-    out.write_all(b"\n")?;
-    out.flush()?;
-    Ok(())
-}
-
-// Encode one stateless log frame; flushed when the following call frame is emitted.
-pub fn emit_log(out: &mut impl Write, data: Value) -> Result<()> {
-    let frame = json!({ "call": "log", "args": { "data": data } });
-    writeln!(out, "{frame}")?;
-    Ok(())
 }

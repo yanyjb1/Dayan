@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-pub const SCORE_SUBCOMMANDS: &[&str] = &["init", "check", "play", "fmt", "rehearsal", "explain"];
+pub const SCORE_SUBCOMMANDS: &[&str] = &["init", "check", "fmt", "rehearsal", "explain"];
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Cli {
@@ -20,7 +20,7 @@ pub struct Cli {
     pub resume: bool,
     // Custom SQLite session database path (`--db <path>`).
     pub db: Option<PathBuf>,
-    // Run the orchestra benchmark suite (`--bench [orch|judge]`).
+    // Run the orchestra benchmark suite (`--bench [orch]`).
     pub bench: Option<Option<String>>,
     // Load multiplier for `--bench` (default 1).
     pub rate: usize,
@@ -38,8 +38,6 @@ Usage:
   dayan init <file.orch.yml> [--force]      generate a starter .score.yml from an experiment file
   dayan check <file.score.yml> [--enable <plugin>]... [--types]
                                             validate a deterministic score file
-  dayan play <file.score.yml> [--enable <plugin>]...
-                                            run a score engine over stdio JSON protocol
   dayan fmt <file.score.yml> [--to zh|en|score]
                                             format or translate a score file
   dayan rehearsal <file.score.yml> [options]

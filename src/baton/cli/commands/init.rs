@@ -50,8 +50,8 @@ fn generate_score_scaffold(src: &Path, doc: &Value) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("orch.yml");
     let mut out = String::new();
-    out.push_str(&format!("# 由 `baton init {src_name}` 生成的初始总谱\n"));
-    out.push_str("# 按实验规则修改模板、动作和大纲，然后用 `baton check --types` 检查\n\n");
+    out.push_str(&format!("# init from {src_name}\n"));
+    out.push_str("# 按实验规则修改模板、动作和大纲，然后用 `dayan check --types` 检查\n\n");
 
     // Extract params from `max_rounds` and `matrix` (taking the first element as default).
     let mut params: BTreeMap<String, Value> = BTreeMap::new();

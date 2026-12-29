@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
+use crate::baton::machine::state::types::RoleInfo;
+
 use super::super::checkpoint::{Checkpoint, PendingCall, UndeliveredEvent};
 use super::super::exec;
 use super::super::log::{BranchLog, EventRecord};
 use super::super::run::BranchCtx;
-use super::super::runtime::judge::{Judge, RoleInfo};
 use super::super::spec::ProbeWhen;
 use super::pause::{BranchOutcome, pause_on_inference_exhausted};
 
@@ -53,7 +54,6 @@ pub(crate) fn execute_pending_call(
     cp: &mut Checkpoint,
     last: &mut BTreeMap<String, exec::LastWake>,
     branch_log: &mut BranchLog,
-    judge: &mut Judge,
 ) -> anyhow::Result<StepControl> {
     match pending {
         PendingCall::InitBeforeProbes { mut probe_done } => {
@@ -192,7 +192,6 @@ pub(crate) fn execute_pending_call(
                 probe_done.clear();
 
                 if cp.round >= ctx.branch.spec.max_rounds {
-                    judge.send_end_and_close("max_rounds");
                     let outcome =
                         finish_branch(cp.round, "max_rounds", &ctx.branch_dir, cp, branch_log)?;
                     return Ok(StepControl::Finish(outcome));
@@ -252,7 +251,6 @@ pub(crate) fn execute_pending_call(
                     ctx, cp, branch_log, "stop", exhausted,
                 )?));
             }
-            judge.send_end_and_close("stop");
             let outcome = finish_branch(cp.round, "stop", &ctx.branch_dir, cp, branch_log)?;
             Ok(StepControl::Finish(outcome))
         }

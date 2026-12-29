@@ -26,7 +26,6 @@ fn dispatch(args: &CliArgs) -> Result<ExitCode> {
     match args.command {
         Command::Init => commands::init::run(args),
         Command::Check => commands::check::run(args),
-        Command::Play => commands::play::run(args),
         Command::Fmt => commands::format::run(args),
         Command::Rehearsal => commands::rehearsal::run(args),
         Command::Explain => commands::explain::run(args),

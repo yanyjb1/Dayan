@@ -46,7 +46,7 @@ pub(crate) struct BranchSpec {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Spec {
-    pub judge: String,
+    pub score: String,
     #[serde(default = "default_max_rounds")]
     pub max_rounds: usize,
     #[serde(default = "default_concurrency")]
@@ -153,9 +153,9 @@ pub(crate) fn parse_str(name: &str, base_dir: PathBuf, text: &str) -> Result<Exp
         .as_mapping()
         .context("orchestrator YAML root must be a mapping")?;
     if !map.contains_key(Value::String("roles".to_string()))
-        || !map.contains_key(Value::String("judge".to_string()))
+        || !map.contains_key(Value::String("score".to_string()))
     {
-        bail!("orchestrator YAML must contain both top-level `judge` and `roles`");
+        bail!("orchestrator YAML must contain both top-level `score` and `roles`");
     }
 
     let expanded = matrix::expand(&raw)?;
@@ -183,7 +183,8 @@ pub(crate) fn parse_str(name: &str, base_dir: PathBuf, text: &str) -> Result<Exp
             }
             probe.who = who;
         }
-        validate(&spec).with_context(|| format!("validation failed in branch `{branch_id}`"))?;
+        validate(&spec, &base_dir)
+            .with_context(|| format!("validation failed in branch `{branch_id}`"))?;
         branches.push(BranchSpec {
             branch_id,
             repeat_index,
@@ -210,10 +211,8 @@ pub(crate) fn parse_str(name: &str, base_dir: PathBuf, text: &str) -> Result<Exp
     })
 }
 
-fn validate(spec: &Spec) -> Result<()> {
-    if spec.judge.trim().is_empty() {
-        bail!("`judge` command cannot be empty");
-    }
+fn validate(spec: &Spec, base_dir: &Path) -> Result<()> {
+    crate::ui::orchestra::runtime::score::parse_score_spec(&spec.score, base_dir)?;
     if spec.max_rounds == 0 {
         bail!("`max_rounds` must be at least 1");
     }

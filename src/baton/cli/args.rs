@@ -26,7 +26,6 @@ pub struct CliArgs {
 pub enum Command {
     Init,
     Check,
-    Play,
     Fmt,
     Rehearsal,
     Explain,
@@ -34,7 +33,7 @@ pub enum Command {
     None,
 }
 
-const USAGE: &str = "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--orch file.orch.yml] [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]";
+const USAGE: &str = "usage:\n  dayan init <file.orch.yml|file.orchestrator.yml> [--force]\n  dayan check <file.score.yml> [--enable <plugin>]... [--types]\n  dayan fmt <file.score.yml> [--to zh|en|score]\n  dayan rehearsal <file.score.yml> [--enable <plugin>]... [--orch file.orch.yml] [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  dayan explain [--zh|--en|--score]";
 
 pub fn parse(argv: &[String]) -> Result<CliArgs> {
     let Some(sub) = argv.get(1) else {
@@ -43,12 +42,11 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
     let command = match sub.as_str() {
         "init" => Command::Init,
         "check" => Command::Check,
-        "play" => Command::Play,
         "fmt" => Command::Fmt,
         "rehearsal" => Command::Rehearsal,
         "explain" => Command::Explain,
         other => bail!(
-            "unknown subcommand `{other}` (expected `init`, `check`, `play`, `fmt`, `rehearsal`, or `explain`)"
+            "unknown subcommand `{other}` (expected `init`, `check`, `fmt`, `rehearsal`, or `explain`)"
         ),
     };
     // `explain` writes to the cwd and takes no score path; every other command needs one.
@@ -56,7 +54,7 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
         (String::new(), 2)
     } else {
         let Some(p) = argv.get(2) else {
-            bail!("`baton {sub}` requires a score path");
+            bail!("`dayan {sub}` requires a path");
         };
         (p.clone(), 3)
     };

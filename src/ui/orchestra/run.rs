@@ -14,13 +14,13 @@ use crate::ipc::endpoint::Endpoint;
 use super::checkpoint::{Checkpoint, PendingCall, UndeliveredEvent};
 use super::exec;
 use super::flow::{
-    BranchOutcome, ParsedCall, PauseReport, build_wake_turns, execute_pending_call, parse_call,
-    pause_on_judge_error, undelivered_label,
+    BranchOutcome, ParsedCall, PauseReport, build_wake_turns, execute_pending_call,
+    pause_on_score_error, undelivered_label, validate_call,
 };
 use super::log::{self, BranchLog, EventRecord, IndexRecord};
 use super::report::ProgressBoard;
-use super::runtime::judge::{EngineEvent, Judge};
 use super::runtime::pool::Pool;
+use super::runtime::score::ScoreEngine;
 use super::spec::{self, BranchSpec, Experiment};
 use super::web::WebViewer;
 
@@ -343,7 +343,7 @@ fn run_branch(ctx: &BranchCtx<'_>) -> Result<BranchOutcome> {
             done: false,
             sessions: exec::create_role_sessions(ctx)?,
             inboxes: role_names.iter().map(|n| (n.clone(), Vec::new())).collect(),
-            judge_state: Value::Null,
+            score_state: Value::Null,
             pending_call: Some(PendingCall::InitBeforeProbes {
                 probe_done: BTreeSet::new(),
             }),
@@ -360,19 +360,17 @@ fn run_branch(ctx: &BranchCtx<'_>) -> Result<BranchOutcome> {
         branch_log.write_event(&EventRecord::Round { round: 0 })?;
     }
 
-    let mut judge = match Judge::spawn(&ctx.branch.spec.judge, ctx.base_dir) {
-        Ok(j) => j,
+    let mut score = match ScoreEngine::open(&ctx.branch.spec.score, ctx.base_dir) {
+        Ok(engine) => engine,
         Err(err) => {
-            return pause_on_judge_error(ctx, &mut cp, &mut branch_log, "spawn", err);
+            return pause_on_score_error(ctx, &mut cp, &mut branch_log, "open", err);
         }
     };
 
     if resumed_from_cp
-        && let Err(err) = judge.send_event(&EngineEvent::Load {
-            state: &cp.judge_state,
-        })
+        && let Err(err) = score.load(&cp.score_state)
     {
-        return pause_on_judge_error(ctx, &mut cp, &mut branch_log, "load", err);
+        return pause_on_score_error(ctx, &mut cp, &mut branch_log, "load", err);
     }
 
     loop {
@@ -389,7 +387,6 @@ fn run_branch(ctx: &BranchCtx<'_>) -> Result<BranchOutcome> {
                 &mut cp,
                 &mut last,
                 &mut branch_log,
-                &mut judge,
             )? {
                 super::flow::StepControl::Continue => {
                     if cp.round != shown_round {
@@ -414,65 +411,49 @@ fn run_branch(ctx: &BranchCtx<'_>) -> Result<BranchOutcome> {
         };
         let label = undelivered_label(event).to_string();
 
-        let send_res = match event {
+        let apply_res = match event {
             UndeliveredEvent::Start {
                 round,
                 roles,
                 params,
-            } => judge.send_event(&EngineEvent::Start {
-                round: *round,
-                roles,
-                params,
-            }),
+            } => score.start(*round, roles, params.clone()),
             UndeliveredEvent::Result {
                 call,
                 round,
                 result,
-            } => judge.send_event(&EngineEvent::Result {
-                call,
-                round: *round,
-                result,
-            }),
+            } => score.apply_result(call, *round, result),
         };
-        if let Err(err) = send_res {
-            return pause_on_judge_error(ctx, &mut cp, &mut branch_log, &label, err);
+        if let Err(err) = apply_res {
+            return pause_on_score_error(ctx, &mut cp, &mut branch_log, &label, err);
         }
 
-        let (next_state, parsed) = loop {
-            let raw_call = match judge.read_call() {
-                Ok(c) => c,
-                Err(err) => {
-                    return pause_on_judge_error(ctx, &mut cp, &mut branch_log, &label, err);
-                }
-            };
-
-            let parsed = match parse_call(&raw_call, &ctx.branch.spec.roles) {
-                Ok(p) => p,
-                Err(err) => {
-                    return pause_on_judge_error(
-                        ctx,
-                        &mut cp,
-                        &mut branch_log,
-                        &raw_call.call,
-                        err,
-                    );
-                }
-            };
-
-            if let ParsedCall::Log { data } = parsed {
-                branch_log.write_event(&EventRecord::Log {
-                    round: cp.round,
-                    data,
-                })?;
-                continue;
+        let (logs, verb) = match score.step() {
+            Ok(out) => out,
+            Err(err) => {
+                return pause_on_score_error(ctx, &mut cp, &mut branch_log, &label, err);
             }
-            break (raw_call.state, parsed);
+        };
+        for data in logs {
+            branch_log.write_event(&EventRecord::Log {
+                round: cp.round,
+                data,
+            })?;
+        }
+
+        let parsed = match validate_call(verb, &ctx.branch.spec.roles) {
+            Ok(p) => p,
+            Err(err) => {
+                return pause_on_score_error(ctx, &mut cp, &mut branch_log, &label, err);
+            }
         };
 
-        // Call validated: consume undelivered event and persist updated judge state.
+        // Call validated: consume undelivered event and persist updated score state.
         cp.undelivered_event = None;
-        if let Some(st) = next_state {
-            cp.judge_state = st;
+        match score.state_json() {
+            Ok(st) => cp.score_state = st,
+            Err(err) => {
+                return pause_on_score_error(ctx, &mut cp, &mut branch_log, &label, err);
+            }
         }
 
         match parsed {
@@ -499,7 +480,6 @@ fn run_branch(ctx: &BranchCtx<'_>) -> Result<BranchOutcome> {
                 });
                 cp.save(&ctx.branch_dir)?;
             }
-            ParsedCall::Log { .. } => unreachable!("log frames are consumed before suspension"),
             ParsedCall::Wake(wake_map) => {
                 let turns = build_wake_turns(&mut cp.inboxes, wake_map);
                 let who: Vec<String> = turns.keys().cloned().collect();

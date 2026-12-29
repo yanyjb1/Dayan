@@ -63,22 +63,22 @@ pub(crate) fn print_resume_report(
                     }
                 }
             }
-            PauseDetail::JudgeError(msg) => {
+            PauseDetail::ScoreError(msg) => {
                 if zh {
-                    let _ = writeln!(err, "  judge 错误：{msg}");
+                    let _ = writeln!(err, "  score 引擎错误：{msg}");
                 } else {
-                    let _ = writeln!(err, "  judge error: {msg}");
+                    let _ = writeln!(err, "  score engine error: {msg}");
                 }
             }
         }
     }
     if zh {
-        let _ = writeln!(err, "\n已完成的历史上下文、回复与 judge 状态已保存至断点。");
+        let _ = writeln!(err, "\n已完成的历史上下文、回复与总谱状态已保存至断点。");
         let _ = writeln!(err, "修好问题后，执行以下命令从断点原样续跑：");
     } else {
         let _ = writeln!(
             err,
-            "\nCompleted context, replies, and judge state have been saved to checkpoint."
+            "\nCompleted context, replies, and score state have been saved to checkpoint."
         );
         let _ = writeln!(
             err,

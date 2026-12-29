@@ -6,12 +6,11 @@ use super::super::checkpoint::{Checkpoint, UndeliveredEvent};
 use super::super::exec::ExhaustedRole;
 use super::super::log::{BranchLog, EventRecord};
 use super::super::run::BranchCtx;
-use super::super::runtime::judge::JudgeError;
 
 // Why a branch stopped short of finishing.
 pub(crate) enum PauseDetail {
     InferenceExhausted(Vec<ExhaustedRole>),
-    JudgeError(String),
+    ScoreError(String),
 }
 
 pub(crate) struct PauseReport {
@@ -27,14 +26,14 @@ pub(crate) enum BranchOutcome {
     Paused(PauseReport),
 }
 
-pub(crate) fn pause_on_judge_error(
+pub(crate) fn pause_on_score_error(
     ctx: &BranchCtx<'_>,
     cp: &mut Checkpoint,
     branch_log: &mut BranchLog,
     call: &str,
-    err: JudgeError,
+    err: anyhow::Error,
 ) -> anyhow::Result<BranchOutcome> {
-    let reason = err.to_string();
+    let reason = format!("{err:#}");
     branch_log.write_event(&EventRecord::Pause {
         round: cp.round,
         reason: reason.clone(),
@@ -45,7 +44,7 @@ pub(crate) fn pause_on_judge_error(
         branch_id: ctx.branch.branch_id.clone(),
         round: cp.round,
         call: call.to_string(),
-        detail: PauseDetail::JudgeError(reason),
+        detail: PauseDetail::ScoreError(reason),
     }))
 }
 

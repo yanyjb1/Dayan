@@ -1,4 +1,4 @@
-// Per-branch checkpoint persistence for resuming after inference failures, judge errors, or interrupts.
+// Per-branch checkpoint persistence for resuming after inference failures, score errors, or interrupts.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -8,8 +8,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::baton::machine::state::types::RoleInfo;
+
 use super::log::RecordRef;
-use super::runtime::judge::RoleInfo;
 
 const CHECKPOINT_FILE: &str = "checkpoint.json";
 
@@ -89,13 +90,13 @@ pub(crate) struct Checkpoint {
     // Queued `say` messages not yet drained by `wake`.
     #[serde(default)]
     pub inboxes: BTreeMap<String, Vec<String>>,
-    // Opaque state echoed back by judge on each call so a restarted judge resumes cleanly.
+    // Serialized score engine state for clean checkpoint resume.
     #[serde(default)]
-    pub judge_state: Value,
-    // Call received from judge (or startup before-probes) that has not finished executing yet.
+    pub score_state: Value,
+    // Call received from score engine (or startup before-probes) that has not finished executing yet.
     #[serde(default)]
     pub pending_call: Option<PendingCall>,
-    // Event produced by the engine that judge has not yet responded to with a valid next call.
+    // Event produced by orchestra that the score engine has not yet processed.
     #[serde(default)]
     pub undelivered_event: Option<UndeliveredEvent>,
 }

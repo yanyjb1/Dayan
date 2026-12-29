@@ -1,4 +1,4 @@
-// Top-level benchmark dispatcher: runs the orchestra benchmark or its internal judge child mode.
+// Top-level benchmark dispatcher: runs the orchestra benchmark.
 
 use anyhow::{Result, bail};
 
@@ -8,7 +8,6 @@ use super::orchestra;
 pub fn run(selected: Option<String>, rate: usize) -> Result<()> {
     match selected.as_deref() {
         None | Some("orch") => {}
-        Some("judge") => return orchestra::run_judge(),
         Some(other) => bail!("--bench expects `orch` (or omit it), got `{other}`"),
     }
     let rate = rate.max(1);
