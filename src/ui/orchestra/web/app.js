@@ -194,8 +194,7 @@
 
   async function loadRoleContext(roleName, scrollToBottom) {
     state.activeRole = roleName;
-    state.roleReqId += 1;
-    const reqId = state.roleReqId;
+    const reqId = ++state.roleReqId;
     state.roleLoading = true;
     syncMainSurface();
     renderSidebar();
@@ -207,10 +206,7 @@
       state.roleLoading = false;
       paintRoleView(scrollToBottom);
     } catch {
-      if (reqId === state.roleReqId) {
-        state.roleLoading = false;
-        paintRoleView(false);
-      }
+      if (reqId === state.roleReqId) { state.roleLoading = false; paintRoleView(false); }
     }
   }
 
@@ -223,19 +219,11 @@
     try {
       const older = await fetchRolePage(state.branch, roleName, ROLE_TURN_PAGE_SIZE, state.roleData.start);
       if (!older || reqId !== state.roleReqId || state.activeRole !== roleName) return;
-      state.roleData = {
-        ...state.roleData,
-        turns: (older.turns || []).concat(state.roleData.turns || []),
-        start: older.start || 0,
-        has_more: Boolean(older.has_more),
-      };
+      state.roleData = { ...state.roleData, turns: (older.turns || []).concat(state.roleData.turns || []), start: older.start || 0, has_more: Boolean(older.has_more) };
       state.roleLoadingOlder = false;
       paintRoleView(false);
     } catch {
-      if (reqId === state.roleReqId) {
-        state.roleLoadingOlder = false;
-        paintRoleView(false);
-      }
+      if (reqId === state.roleReqId) { state.roleLoadingOlder = false; paintRoleView(false); }
     }
   }
 

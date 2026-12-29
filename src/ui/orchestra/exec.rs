@@ -52,7 +52,11 @@ pub(crate) fn create_role_sessions(ctx: &BranchCtx<'_>) -> Result<BTreeMap<Strin
         .iter()
         .filter(|(_, r)| !r.human)
         .map(|(role_name, role)| {
-            let cwd = ctx.cwd.to_path_buf();
+            let cwd = if role.mcp && ctx.base_dir.join("mcp.json").is_file() {
+                ctx.base_dir.to_path_buf()
+            } else {
+                ctx.cwd.to_path_buf()
+            };
             let role_name = role_name.clone();
             let role = role.clone();
             let session_name = format!("{}/{}/{role_name}", ctx.exp_name, ctx.branch.branch_id);

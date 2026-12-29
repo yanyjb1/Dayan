@@ -219,7 +219,7 @@ fn build_lines(inner: &BoardInner, zh: bool) -> Vec<String> {
     };
     let mut lines = vec![header];
     for id in &inner.order {
-        if lines.len() >= MAX_ACTIVE_ROWS + 1 {
+        if lines.len() > MAX_ACTIVE_ROWS {
             break;
         }
         if let Some(st @ (BranchState::Running { .. } | BranchState::Paused { .. })) =
@@ -290,13 +290,13 @@ pub(crate) fn print_interrupt_summary(
     if done_count < total {
         if zh {
             eprintln!(
-                "[orchestra] 续跑命令：mypi conduct {} --resume {}",
+                "[orchestra] 续跑命令：dayan conduct {} --resume {}",
                 spec_path.display(),
                 out_dir.display()
             );
         } else {
             eprintln!(
-                "[orchestra] resume with: mypi conduct {} --resume {}",
+                "[orchestra] resume with: dayan conduct {} --resume {}",
                 spec_path.display(),
                 out_dir.display()
             );

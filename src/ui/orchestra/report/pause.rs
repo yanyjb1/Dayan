@@ -87,7 +87,7 @@ pub(crate) fn print_resume_report(
     }
     let _ = writeln!(
         err,
-        "  mypi conduct {} --resume {}",
+        "  dayan conduct {} --resume {}",
         spec_path.display(),
         out_dir.display()
     );

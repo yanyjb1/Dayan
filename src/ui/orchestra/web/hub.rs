@@ -533,7 +533,7 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
         reader.read_exact(&mut body)?;
     }
 
-    let mut out = stream;
+        let mut out = stream;
     match (method, path) {
         ("GET", "/") => write_res(&mut out, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
         ("GET", "/reset.css") => write_res(&mut out, "200 OK", "text/css; charset=utf-8", RESET_CSS.as_bytes()),
@@ -547,12 +547,7 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
         ("GET", "/api/meta") => {
             let pending = viewer.input.lock().unwrap().pending.clone();
             let payload = json!({ "meta": viewer.meta, "pending": pending });
-            write_res(
-                &mut out,
-                "200 OK",
-                "application/json; charset=utf-8",
-                payload.to_string().as_bytes(),
-            )
+            write_json(&mut out, "200 OK", &payload)
         }
         ("GET", "/api/branch/events") => {
             let branch = resolve_branch(viewer, query);
@@ -609,12 +604,7 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
                     }),
                 }
             };
-            write_res(
-                &mut out,
-                "200 OK",
-                "application/json; charset=utf-8",
-                payload.to_string().as_bytes(),
-            )
+            write_json(&mut out, "200 OK", &payload)
         }
         ("GET", "/api/branch/probes") => {
             let branch = resolve_branch(viewer, query);
@@ -648,12 +638,7 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
                     }),
                 }
             };
-            write_res(
-                &mut out,
-                "200 OK",
-                "application/json; charset=utf-8",
-                payload.to_string().as_bytes(),
-            )
+            write_json(&mut out, "200 OK", &payload)
         }
         ("POST", "/api/reply") => {
             let parsed: Result<ReplyBody, _> = serde_json::from_slice(&body);
@@ -694,12 +679,7 @@ fn handle_conn(stream: TcpStream, viewer: &WebViewer) -> Result<()> {
                 query_usize(query, "before"),
                 query_usize(query, "limit"),
             );
-            write_res(
-                &mut out,
-                "200 OK",
-                "application/json; charset=utf-8",
-                payload.to_string().as_bytes(),
-            )
+            write_json(&mut out, "200 OK", &payload)
         }
         ("GET", "/events") => {
             let branch = resolve_branch(viewer, query);
@@ -735,6 +715,15 @@ fn query_param(query: &str, key: &str) -> Option<String> {
 
 fn query_usize(query: &str, key: &str) -> Option<usize> {
     query_param(query, key).and_then(|v| v.parse().ok())
+}
+
+fn write_json(out: &mut TcpStream, status: &str, payload: &Value) -> Result<()> {
+    write_res(
+        out,
+        status,
+        "application/json; charset=utf-8",
+        payload.to_string().as_bytes(),
+    )
 }
 
 fn write_res(out: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> Result<()> {
